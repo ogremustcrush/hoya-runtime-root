@@ -27,6 +27,7 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
+        android:banner="@drawable/tv_banner"
         android:allowBackup="false"
         android:debuggable="true"
         android:theme="@style/Runner">
@@ -38,6 +39,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- TV home screens list apps that declare a LEANBACK_LAUNCHER
+                 entry and name their tile art with android:banner. The
+                 ordinary LAUNCHER filter stays too: this app also runs on a
+                 non-TV device (that is how it was used first). -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
 
