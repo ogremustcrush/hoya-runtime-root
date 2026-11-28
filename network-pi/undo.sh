@@ -19,6 +19,8 @@
 #      ip_forward to the value setup.sh found, takes the AP address off wlan0
 #      and brings it down.
 #   7. Deletes /var/lib/network-pi/ — a later setup.sh then starts clean.
+#   8. Returns wlan0 to NetworkManager and lets it reconnect its own saved
+#      network (undoing the live 'managed no' setup.sh applied).
 #
 # What it deliberately does NOT touch: the apt packages (hostapd/dnsmasq/
 # tcpdump/… stay installed; remove them yourself with apt-get if you want),
@@ -151,6 +153,13 @@ else
 fi
 
 # ------------------------------------------------------------ 7. state + summary
+# setup.sh took wlan0 away from NetworkManager live ('managed no'); hand it
+# back and let the box rejoin whatever it was joined to before.
+if systemctl is-active --quiet NetworkManager 2>/dev/null && ip link show "$AP_IFACE" >/dev/null 2>&1; then
+  nmcli device set "$AP_IFACE" managed yes 2>/dev/null || true
+  nmcli device connect "$AP_IFACE" 2>/dev/null || true
+  echo "-- NetworkManager: wlan0 returned to NM (autoconnect to its saved network starts now)"
+fi
 rm -rf "$STATE_DIR"
 echo
 echo "== undo complete =="
