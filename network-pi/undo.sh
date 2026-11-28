@@ -98,8 +98,15 @@ fi
 echo "-- configs"
 for f in /etc/dnsmasq.conf /etc/hostapd/hostapd.conf; do
   if [ -f "$f.orig-network-pi" ]; then
-    cp -a "$f.orig-network-pi" "$f"
-    echo "   $f restored from .orig-network-pi (backup kept)"
+    if cmp -s "$f.orig-network-pi" "$HERE/$(basename "$f")" 2>/dev/null; then
+      # a re-run after the first install backed up OUR file, and nothing was
+      # there before (the hostapd package ships no /etc config): remove ours.
+      rm -f "$f"
+      echo "   $f removed (backup was our own file; nothing preceded it)"
+    else
+      cp -a "$f.orig-network-pi" "$f"
+      echo "   $f restored from .orig-network-pi (backup kept)"
+    fi
   else
     echo "   $f: no .orig-network-pi backup (setup.sh never backed one up); file left as is"
   fi
