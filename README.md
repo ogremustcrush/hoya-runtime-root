@@ -26,6 +26,15 @@ self-contained Android app that runs it on the device.
 >
 > Read [Limitations](#limitations) before you try anything.
 
+**No warranty, held to you in plain words.** As far as the law allows,
+this project comes with none — and since a license states that in small
+print, here it is in large: if this code bricks your unit, gets you sued
+by Amazon, runs over your wife, steals your dog, or barfs on your
+homework, the authors are not responsible. (`LICENSE` says the same
+thing more legally and less completely.) You are running a kernel
+exploit against locked-down retail firmware, on purpose, on hardware you
+agreed to own.
+
 This exploit gives runtime-only root: it patches a running process's
 credentials and sets SELinux permissive, so a reboot clears it. It does
 not touch the bootloader or `dm-verity`.
@@ -37,6 +46,49 @@ rooted boot to perform its writes, and nothing more — see
 [docs/PERSIST.md](docs/PERSIST.md). What is and is not true about this
 device's bootloader, measured on one unit, is written up in
 [docs/UNLOCK.md](docs/UNLOCK.md).
+
+The main screen keeps one option where an option belongs: an **ADB
+host key** text box — paste any host's `~/.android/adbkey.pub`, and
+every successful root run keeps it installed in
+`/data/misc/adb/adb_keys`, so that host authorizes over adb from then
+on — including after a power cycle, when the app is the only thing left
+that can reach root. (This is the write that ends the `adb:
+unauthorized` dead-end: installing a key needs root, and root via adb
+needs a key.)
+
+## Other apps: root and installs
+
+The app also plays the two roles a rooted phone gets from SuperSU or
+Magisk's manager, sized to this one device:
+
+- **Root requests.** Other (untrusted) apps ask `dev.ghostlock.runner` to
+  run one command as root through `RootBrokerService`; the decision is a
+  prompt on the device — Deny / Allow once / Always allow — remembered
+  per app. While root runs:
+
+  ```java
+  Intent i = new Intent("dev.ghostlock.runner.ROOT")
+          .setPackage("dev.ghostlock.runner")
+          .putExtra("cmd", "id")
+          .putExtra("reply", new ResultReceiver(myHandler) { /* code, "out" */ });
+  context.startService(i);
+  ```
+
+- **Installs.** A browser or downloader that is blocked by the
+  unknown-sources gate hands its finished APK to **Install via
+  GhostLock Runner** — the app appears in the system chooser for
+  `.apk` files and installs through the platform's own session API
+  (`RootBrokerService` action `INSTALL` does the same programmatically).
+  This firmware has **no "Install unknown apps" toggle** — grant it once
+  from a rooted adb shell and it persists across reboots and updates:
+
+  ```bash
+  adb shell appops set dev.ghostlock.runner android:request_install_packages allow
+  ```
+
+  Root deliberately does not do these installs: the exploit's root
+  context cannot reach the package service at all (`Can't find service:
+  package`, measured 2026-11-28), while the app's own context can.
 
 ## Contents
 

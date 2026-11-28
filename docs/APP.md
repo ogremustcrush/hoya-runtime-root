@@ -47,8 +47,9 @@ apps targeting API 29 or newer).
    `net_wanted.txt`; opening the activity restarts the service from
    `onResume` when that flag is set, because the listener dies with the
    process (`onCreate` runs while the app is still backgrounded, where
-   `startService` is rejected). The button reads whether the socket is
-   bound and its accept loop is running.
+   `startService` is rejected). The Network-shell switch always reflects
+   the measured state (socket bound, accept loop running), never a
+   remembered value.
 6. No boot receiver: auto-running a panicky exploit on every boot could
    boot-loop the device, so rooting is always manual (**Get root** or
    `am broadcast -a dev.ghostlock.runner.RUN -f 0x01000000`, which only
@@ -66,12 +67,60 @@ apps targeting API 29 or newer).
 8. State from a previous boot is wiped when `/proc/sys/kernel/random/boot_id`
    changes: `rootcmd`, `rootout`, `rootd.pid`, `ROOTED`,
    `exploit_status.txt`.
+9. **Option switches** describe states, and are re-synced from
+   measurement whenever measurement exists. **ADB at boot** reads the
+   idme `fos_flags` bit through the root daemon (throttled) and shows
+   the real bit when root answers, the local record otherwise;
+   switching it on runs the persist sequence, switching it off clears
+   the bit — the `/odm` files stay, inert while adbd does not listen,
+   because removing them would mean writing to `/odm` again just to
+   turn a flag off.
+10. **ADB host key.** The text box stores one public-key line
+   (`Runner.KEY_ADB_PUBKEY`). `Runner.installAdbPubKey` writes it
+   through the root daemon — idempotent append of the exact line, then
+   mode 0640 root:root, adbd's requirement. Every successful exploit
+   run installs it; the Save button does the same immediately when
+   root currently answers. Nothing is baked into the public APK: with
+   no key pasted the app installs none. A private build may bake a
+   default by setting `Runner.ADB_PUBKEY` at compile time.
 
 `ghost_rootd` runs in the app's cgroup, so force-stopping the app or
 reinstalling the APK kills it. The files stay (`rootd.pid` keeps the
 dead pid), but nothing answers the mailbox and port 4444 refuses
 connections. Clearing app data removes the files too. Root again after
 any of those.
+
+## Other apps: the root broker and the install relay
+
+`RootBrokerService` (exported, action `dev.ghostlock.runner.ROOT`) takes
+a one-script root request from any app: `cmd`, plus a `ResultReceiver`
+under `reply`; the calling uid identifies the requester. First-time
+requests are decided on the device by `RootPromptActivity` — Deny / Allow
+once / Always allow; Always persists, once applies to exactly one
+request, no answer within 90 s is a deny. With no root running the broker
+answers RESULT_NO_ROOT and never starts a run itself: a run is one-shot
+per boot and may panic the kernel, so that call stays the user's.
+
+`dev.ghostlock.runner.INSTALL` (same service) or simply opening a
+downloaded `.apk` lands in `InstallRelayActivity`, which first shows what
+the APK actually is (name, package, version, size — read from the staged
+copy via `getPackageArchiveInfo`), confirms with the user, and installs
+through `PackageInstaller` sessions (`InstallCore`). The relay exists
+because browsers and downloaders here cannot install their own downloads:
+this firmware has no unknown-sources UI at all, and the gate is the
+per-app `android:request_install_packages` op, denied by default
+(measured 2026-11-28: the legacy `install_non_market_apps` is already 1;
+the per-app op is what refused). The grant is one rooted-adb command per
+app and survives reboots and updates, lost only on uninstall:
+
+```bash
+adb shell appops set dev.ghostlock.runner android:request_install_packages allow
+```
+
+Root deliberately does not do these installs: the exploit's root context
+cannot reach the package service at all (`Can't find service: package`,
+measured), while the app's own context does not need root for the
+session API.
 
 ## Build (no Gradle)
 
@@ -99,8 +148,12 @@ override).
 - `ExploitService.java`: foreground service: adj wait, exploit run,
   status file, notification, result chime, net-shell toggle.
 - `RootServer.java`: TCP shell (app context, upgrades to root mailbox).
-- `MainActivity.java`: status view, log console, shell dialog; closes
-  itself when a run starts.
+- `MainActivity.java`: status view, log console, shell dialog, option
+  switches, ADB key box; closes itself when a run starts.
+- `RootBrokerService.java` / `RootPromptActivity.java`: root broker for
+  other apps + the on-device grant dialog.
+- `InstallCore.java` / `InstallRelayActivity.java`: session-API installs
+  for APKs opened from other apps (the chooser entry).
 - `RunReceiver.java`: adb/headless trigger
   (`am broadcast ... RUN -f 0x01000000`).
 
