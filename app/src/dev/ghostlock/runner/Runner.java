@@ -21,7 +21,75 @@ final class Runner {
             {"GHOST_WAITER_CORE", "2"},
             {"GHOST_PARK", "1"},
             {"GHOST_FOPS_TRUE", "1"},
+            // hoya boots with KASLR off (slide=0 measured on every observed
+            // boot; the payload's KIMAGE_TEXT_BASE is the runtime base).
+            // Seeding it skips the slide/heap-leak stage, whose scan misses
+            // often: that scan, not the trigger, is what produced most
+            // "root failed" rounds (measured 2026-11-28: attempts stop at
+            // 'slide_dep cfi miss'). The payload treats this seed as done.
+            {"GHOST_KASLR_BASE", "0xffffffc010080000"},
     };
+
+    /** Host adb public key baked in at build time, installed into
+     *  /data/misc/adb/adb_keys. Deliberately EMPTY in the public tree: the
+     *  key identifies a person's machine, so every user pastes their own
+     *  (long-press-free text field on the main screen). A private build may
+     *  bake one here; until a key exists in either place, the app installs
+     *  none. */
+    static final String ADB_PUBKEY = "";
+
+    /** Optional user-supplied host adb public key, edited from the UI. When
+     *  unset, ADB_PUBKEY (the build-time key) is used. Any host that can
+     *  paste its own ~/.android/adbkey.pub can authorize itself after a root
+     *  run — which is what a power cycle otherwise makes impossible: a fresh
+     *  boot drops the session root that could have installed the key, and
+     *  installing a key needs exactly that root. */
+    static final String PREFS = "ghost_prefs";
+    static final String KEY_ADB_PUBKEY = "adb_pubkey";
+
+    /** Stored key exactly as entered ("" = built-in key). */
+    static String adbPubKeyRaw(Context ctx) {
+        String v = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_ADB_PUBKEY, "");
+        return v == null ? "" : v;
+    }
+
+    /** The key line to install: first whitespace-separated token of the
+     *  stored key (so pasting the whole adbkey.pub, comment included, is
+     *  fine), or the built-in line when nothing is stored. */
+    static String adbPubKey(Context ctx) {
+        String raw = adbPubKeyRaw(ctx).trim();
+        if (!raw.isEmpty()) {
+            return raw.split("\\s+")[0];
+        }
+        return ADB_PUBKEY;
+    }
+
+    static void setAdbPubKey(Context ctx, String key) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_ADB_PUBKEY, key == null ? "" : key).apply();
+    }
+
+    /**
+     * Installs the current host key into /data/misc/adb/adb_keys through
+     * ghost_rootd. Idempotent: appends only when the exact line is absent,
+     * then fixes mode/owner (0640 root:root, adbd's requirement). Returns
+     * true only when the daemon confirmed the write.
+     */
+    static boolean installAdbPubKey(Context ctx) {
+        String token = adbPubKey(ctx);
+        if (token.isEmpty()) {
+            return false; // no key configured; nothing to install
+        }
+        String script = "f=/data/misc/adb/adb_keys; mkdir -p /data/misc/adb 2>/dev/null; "
+                + "grep -qxF '" + token + "' $f 2>/dev/null || printf '%s\\n' '" + token + "' >> $f; "
+                + "chmod 640 $f; chown 0:0 $f; echo ADBKEY-OK";
+        try {
+            return rootCmd(ctx, script, 8_000).indexOf("ADBKEY-OK") >= 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
 
     static final int EXPLOIT_TIMEOUT_MS = 300_000;
     static final String RUN_LOG = "ghost_run.log";

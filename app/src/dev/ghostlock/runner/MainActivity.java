@@ -3,6 +3,7 @@ package dev.ghostlock.runner;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -13,6 +14,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.ArrayDeque;
@@ -40,7 +42,11 @@ public final class MainActivity extends Activity {
     private TextView banner;
     private TextView console;
     private ScrollView scroller;
-    private Button netButton;
+    private Switch netSwitch;
+    private Switch bootRootSwitch;
+    private EditText keyInput;
+    private volatile boolean updatingToggles;
+    private volatile long lastBootProbe;
     private Button getRootButton;
     private volatile boolean poller;
     private volatile boolean refreshing;
@@ -167,19 +173,6 @@ public final class MainActivity extends Activity {
                 shellPrompt();
             }
         }), weight());
-        netButton = button("Network shell", new Runnable() {
-            @Override
-            public void run() {
-                toggleNetShell();
-            }
-        });
-        buttons.addView(netButton, weight());
-        buttons.addView(button("Persist root", new Runnable() {
-            @Override
-            public void run() {
-                persistNow();
-            }
-        }), weight());
         buttons.addView(button("Clear", new Runnable() {
             @Override
             public void run() {
@@ -187,12 +180,206 @@ public final class MainActivity extends Activity {
             }
         }), weight());
 
+        // Options are switches; only one-shot actions keep buttons. Both
+        // switches describe a STATE (persistent ADB-at-boot, net shell up or
+        // down), which is what a switch means; the switch always reflects the
+        // measured truth when root can answer, the local record otherwise.
+        LinearLayout toggles = new LinearLayout(this);
+        toggles.setOrientation(LinearLayout.HORIZONTAL);
+        toggles.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bootRootSwitch = new Switch(this);
+        bootRootSwitch.setText("ADB at boot");
+        styleToggle(bootRootSwitch);
+        bootRootSwitch.setOnCheckedChangeListener(
+                new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                        if (updatingToggles) {
+                            return;
+                        }
+                        if (on) {
+                            persistNow();
+                        } else {
+                            clearBootRoot();
+                        }
+                    }
+                });
+        netSwitch = new Switch(this);
+        netSwitch.setText("Network shell");
+        styleToggle(netSwitch);
+        netSwitch.setOnCheckedChangeListener(
+                new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                        if (!updatingToggles) {
+                            toggleNetShell();
+                        }
+                    }
+                });
+        toggles.addView(bootRootSwitch, weight());
+        toggles.addView(netSwitch, weight());
+
+        // ADB host key: a plain text box. Without an installed key the only
+        // host that ever authorizes after a power cycle is the build-time
+        // one — and installing a key needs root, which adb is the way to.
+        keyInput = new EditText(this);
+        keyInput.setTextColor(TEXT);
+        keyInput.setHintTextColor(DIM);
+        keyInput.setTextSize(13);
+        keyInput.setSingleLine(true);
+        keyInput.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        keyInput.setHint("ADB host key: paste the connecting PC's adbkey.pub");
+        keyInput.setText(Runner.adbPubKeyRaw(this));
+        LinearLayout keyRow = new LinearLayout(this);
+        keyRow.setOrientation(LinearLayout.HORIZONTAL);
+        keyRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        Button saveKey = button("Save key", new Runnable() {
+            @Override
+            public void run() {
+                saveAdbKey();
+            }
+        });
+        keyRow.addView(keyInput, weight());
+        keyRow.addView(saveKey, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
         root.addView(title);
         root.addView(status);
         root.addView(banner);
         root.addView(scroller, scrollerParams);
+        root.addView(toggles);
+        root.addView(keyRow);
         root.addView(buttons);
+        syncTogglesFromPrefs();
         return root;
+    }
+
+    private void styleToggle(Switch sw) {
+        sw.setTextSize(15);
+        sw.setTextColor(TEXT);
+        sw.setPadding(dp(6), dp(12), dp(6), dp(12));
+    }
+
+    // ------------------------------------------------- option state helpers
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(Runner.PREFS, MODE_PRIVATE);
+    }
+
+    private void setBootRootPref(boolean v) {
+        prefs().edit().putBoolean("boot_root", v).apply();
+    }
+
+    /** Show the locally known option states without firing listeners. */
+    private void syncTogglesFromPrefs() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        updatingToggles = true;
+        bootRootSwitch.setChecked(prefs().getBoolean("boot_root", false));
+        netSwitch.setChecked(RootServer.listening());
+        updatingToggles = false;
+    }
+
+    /** Switch OFF: clear the idme ADB bit (needs a live root). The /odm su
+     *  stays in place — it is inert while adbd does not listen, and removing
+     *  it again would mean writing to /odm, which toggling off should not
+     *  require. */
+    private void clearBootRoot() {
+        setStatus("turning ADB-at-boot off…", WARN);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = false;
+                try {
+                    if (Runner.channelAnswersAsRoot(MainActivity.this, 4_000)) {
+                        ok = Runner.rootCmd(MainActivity.this,
+                                "v=$(/vendor/bin/idme print 2>/dev/null"
+                                        + " | sed -n 's/^fos_flags:[ ]*//p'"
+                                        + " | head -1 | tr -dc '0-9a-fA-F');"
+                                        + " [ -n \"$v\" ] || v=0;"
+                                        + " /vendor/bin/idme fos_flags $(( 0x$v & ~1 )) &&"
+                                        + " { echo 'fos_flags now:';"
+                                        + " /vendor/bin/idme print | grep fos_flags; }",
+                                30_000).indexOf("fos_flags now:") >= 0;
+                    }
+                } catch (Exception ignored) {
+                }
+                final boolean done = ok;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (done) {
+                            setBootRootPref(false);
+                            setStatus("ADB-at-boot off (the /odm su stays;"
+                                    + " toggle back to re-arm)", WARN);
+                        } else {
+                            setStatus("could not clear the idme flag — needs a"
+                                    + " live root (Get root first)", BAD);
+                        }
+                        syncTogglesFromPrefs();
+                    }
+                });
+            }
+        }, "ghost-bootroot").start();
+    }
+
+    /** When root answers, ask the device itself whether the ADB bit is set;
+     *  the switch then shows the measured state, not a remembered guess. */
+    private void probeBootRootAsync() {
+        if (!Runner.rootMarkerExists(this)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastBootProbe < 15_000) {
+            return;
+        }
+        lastBootProbe = now;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String out = Runner.rootCmd(MainActivity.this,
+                            "/vendor/bin/idme print 2>/dev/null | grep fos_flags",
+                            8_000);
+                    java.util.regex.Matcher m = java.util.regex.Pattern
+                            .compile("fos_flags:[ ]*(0x)?([0-9a-fA-F]+)").matcher(out);
+                    if (m.find()) {
+                        final boolean on = (Long.parseLong(m.group(2), 16) & 1) == 1;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                setBootRootPref(on);
+                                updatingToggles = true;
+                                bootRootSwitch.setChecked(on);
+                                updatingToggles = false;
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }, "bootroot-probe").start();
+    }
+
+    /** Save button next to the key box: store, and install now when root
+     *  answers; every later successful root run installs it too. */
+    private void saveAdbKey() {
+        Runner.setAdbPubKey(MainActivity.this, keyInput.getText().toString());
+        boolean unset = Runner.adbPubKeyRaw(MainActivity.this).trim().isEmpty();
+        if (!unset && Runner.rootMarkerExists(MainActivity.this)
+                && Runner.channelAnswersAsRoot(MainActivity.this, 3_000)
+                && Runner.installAdbPubKey(MainActivity.this)) {
+            setStatus("adb key installed", OK);
+        } else if (unset) {
+            setStatus("no adb key set — paste one to install it", WARN);
+        } else {
+            setStatus("adb key saved (installs at next root)", WARN);
+        }
     }
 
     private Button button(String label, final Runnable action) {
@@ -392,7 +579,7 @@ public final class MainActivity extends Activity {
                 hideBanner();
             }
         }
-        updateNetButton();
+        updateUiState();
         // Mirror the payload log while a run is live, and once on open.
         // After that the console belongs to the user (shell output, Clear).
         if (!consoleOwned && (ExploitService.exploitActive() || shownLogLen < 0)) {
@@ -567,7 +754,7 @@ public final class MainActivity extends Activity {
                         + " `adb shell /odm/bin/su` is root on every boot."
                         + " Rollback restores the backup (docs/PERSIST.md).")
                 .setPositiveButton("Write it", (d, w) -> runPersist())
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton("Cancel", (d, w) -> syncTogglesFromPrefs())
                 .show();
     }
 
@@ -600,6 +787,12 @@ public final class MainActivity extends Activity {
                                 ? "persisted — reboot, then adb shell /odm/bin/su"
                                 : "persist incomplete — see the log above",
                                 done ? OK : WARN);
+                        if (done) {
+                            setBootRootPref(true);
+                            updatingToggles = true;
+                            bootRootSwitch.setChecked(true);
+                            updatingToggles = false;
+                        }
                     }
                 });
             }
@@ -646,7 +839,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                 }
-                updateNetButton();
+                updateUiState();
                 if (RootServer.listening()) {
                     append("network shell listening on port " + RootServer.PORT);
                     for (String ip : RootServer.lanIps()) {
@@ -661,14 +854,14 @@ public final class MainActivity extends Activity {
         }, "ghost-net").start();
     }
 
-    private void updateNetButton() {
+    private void updateUiState() {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                netButton.setText(RootServer.listening()
-                        ? "Stop net shell" : "Network shell");
+                syncTogglesFromPrefs();
             }
         });
+        probeBootRootAsync();
     }
 
     private void shellPrompt() {
