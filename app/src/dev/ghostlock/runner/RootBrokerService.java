@@ -258,19 +258,17 @@ public final class RootBrokerService extends Service {
     private static void runScript(Context ctx, String pkg, String cmd, ResultReceiver reply) {
         Bundle out = new Bundle();
         out.putString(EXTRA_PKG, pkg);
-        if (!Runner.rootMarkerExists(ctx) || !Runner.channelAnswersAsRoot(ctx, 3_000)) {
-            out.putString(EXTRA_OUT, "root is not running right now: open GhostLock Runner "
-                    + "and press Get root, then ask again");
-            reply.send(RESULT_NO_ROOT, out);
-            return;
-        }
         try {
-            String result = Runner.rootCmd(ctx, cmd, CMD_TIMEOUT_MS);
+            // rootd first (it also carries the network shell); the
+            // persistent-root su second — usable as soon as the ODM policy
+            // grants app domains, with no boot-time exploit run.
+            String result = Runner.rootExec(ctx, cmd, CMD_TIMEOUT_MS);
             out.putString(EXTRA_OUT, result);
             reply.send(RESULT_OK, out);
         } catch (Exception e) {
-            out.putString(EXTRA_OUT, "root command failed: " + e);
-            reply.send(RESULT_FAILED, out);
+            out.putString(EXTRA_OUT, "no root available: press Get root in GhostLock "
+                    + "Runner (or make /odm/bin/su usable by apps); error: " + e);
+            reply.send(RESULT_NO_ROOT, out);
         }
     }
 }

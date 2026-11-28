@@ -85,7 +85,7 @@ final class Runner {
                 + "grep -qxF '" + token + "' $f 2>/dev/null || printf '%s\\n' '" + token + "' >> $f; "
                 + "chmod 640 $f; chown 0:0 $f; echo ADBKEY-OK";
         try {
-            return rootCmd(ctx, script, 8_000).indexOf("ADBKEY-OK") >= 0;
+            return rootExec(ctx, script, 8_000).indexOf("ADBKEY-OK") >= 0;
         } catch (Exception e) {
             return false;
         }
@@ -100,6 +100,84 @@ final class Runner {
     /** True when the script fits one mailbox write. */
     static boolean fitsMailbox(String script) {
         return script.getBytes(Charset.forName("UTF-8")).length <= MAX_CMD_BYTES;
+    }
+
+    /**
+     * Persistent-root probe: can THIS process use /odm/bin/su? The ODM
+     * policy decides, per SELinux domain: the shipped CIL allows the adb
+     * shell only, so from the app this fails and nothing pretends
+     * otherwise. An ODM policy update that adds app domains makes this
+     * succeed with no further code change — this probe is the app's only
+     * persistent-root path, and it is always measured, never assumed.
+     * Cached per process.
+     */
+    private static volatile Boolean suRoot;
+
+    static boolean suRootAvailable() {
+        Boolean cached = suRoot;
+        if (cached != null) {
+            return cached;
+        }
+        boolean ok = false;
+        try {
+            Process p = new ProcessBuilder("/odm/bin/su").redirectErrorStream(true).start();
+            p.getOutputStream().write("id\nexit\n".getBytes("UTF-8"));
+            p.getOutputStream().close();
+            ok = readChild(p).indexOf("uid=0") >= 0;
+        } catch (Exception ignored) {
+        }
+        suRoot = ok;
+        return ok;
+    }
+
+    /**
+     * Runs one script through the persistent-root su (stdin is su's shell;
+     * it ignores argv — see findings). Only call after suRootAvailable().
+     */
+    static String suExec(String script) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder("/odm/bin/su").redirectErrorStream(true).start();
+        java.io.OutputStream os = p.getOutputStream();
+        os.write((script + "\nexit\n").getBytes("UTF-8"));
+        os.close();
+        String out = readChild(p);
+        p.waitFor();
+        return out;
+    }
+
+    /**
+     * Runs one script on whichever root exists: the daemon this boot's run
+     * left, else the persistent-root su if the ODM policy grants it to
+     * this domain. One place asks, everywhere answers.
+     */
+    static String rootExec(Context ctx, String script, long timeoutMs) throws Exception {
+        if (channelAnswersAsRoot(ctx, 3_000)) {
+            return rootCmd(ctx, script, timeoutMs);
+        }
+        if (suRootAvailable()) {
+            return suExec(script);
+        }
+        throw new IOException("no root channel: no daemon answer, and the ODM"
+                + " policy does not let this app use /odm/bin/su");
+    }
+
+    /** Up to 256 KiB of a child's merged output, stopping at EOF or 15 s. */
+    private static String readChild(Process p) {
+        try {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            long deadline = System.currentTimeMillis() + 15_000;
+            int n;
+            while (System.currentTimeMillis() < deadline
+                    && (n = p.getInputStream().read(b)) > 0) {
+                buf.write(b, 0, n);
+                if (buf.size() > 262144) {
+                    break;
+                }
+            }
+            return new String(buf.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** A command that timed out and may still be running in ghost_rootd. */

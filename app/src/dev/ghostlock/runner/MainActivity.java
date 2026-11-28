@@ -293,8 +293,8 @@ public final class MainActivity extends Activity {
             public void run() {
                 boolean ok = false;
                 try {
-                    if (Runner.channelAnswersAsRoot(MainActivity.this, 4_000)) {
-                        ok = Runner.rootCmd(MainActivity.this,
+                    {
+                        ok = Runner.rootExec(MainActivity.this,
                                 "v=$(/vendor/bin/idme print 2>/dev/null"
                                         + " | sed -n 's/^fos_flags:[ ]*//p'"
                                         + " | head -1 | tr -dc '0-9a-fA-F');"
@@ -718,7 +718,7 @@ public final class MainActivity extends Activity {
             @Override
             public void run() {
                 final boolean rooted = Runner.channelAnswersAsRoot(
-                        MainActivity.this, 4_000);
+                        MainActivity.this, 4_000) || Runner.suRootAvailable();
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -769,7 +769,7 @@ public final class MainActivity extends Activity {
                 for (int i = 0; ok && i < steps.length; i++) {
                     append("\n== " + labels[i]);
                     try {
-                        append(Runner.rootCmd(MainActivity.this, steps[i],
+                        append(Runner.rootExec(MainActivity.this, steps[i],
                                 115_000).trim());
                     } catch (Exception e) {
                         append("step failed: " + e);
