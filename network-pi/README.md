@@ -76,6 +76,9 @@ ssh pi@<pi> 'cp ~/Downloads/myapp.apk /opt/network-pi/files/candidate.apk; cd /o
 # 5. on the unit: Settings -> Wi-Fi -> that SSID, then open the Apps store.
 #    Watch it live:
 ssh pi@<pi> 'cd /opt/network-pi && ./round.sh status'
+# 6. once the payload has deployed successfully, restore the Pi's normal
+#    network configuration (stops the round + reverses every setup.sh change):
+ssh pi@<pi> 'cd /opt/network-pi && sudo ./undo.sh'
 ```
 
 **What the device must do:** connect to the SSID (DHCP gives it the Pi as DNS
@@ -90,6 +93,29 @@ NXDOMAIN and their learned addresses are forward-dropped).
 `dns-rewrite.py`, so **when no round is running the device joins the Wi-Fi but
 names do not resolve**. That is by design (the round owns the wire); the
 one-line always-internet variant is noted in `dnsmasq.conf` itself.
+
+## Undo
+
+Once the payload has deployed successfully — or whenever you want the box back
+as it was — run:
+
+```bash
+sudo ./undo.sh
+```
+
+It is the exact inverse of `setup.sh` plus `round.sh stop`: stops and disables
+the units, removes every file `setup.sh` created, restores `/etc/dnsmasq.conf`
+and `/etc/hostapd/hostapd.conf` from the `.orig-network-pi` backups,
+re-comments `/etc/default/hostapd`'s `CONF_FILE`, removes the NAT rule and the
+ip_forward persistence (restoring the recorded prior value), and re-enables
+systemd-resolved **only if setup.sh was the one that disabled it** (recorded in
+`/var/lib/network-pi/`, which undo deletes at the end, so a later setup starts
+clean). Every step is guarded — running it after a partial setup, or twice, is
+safe; each line reports restored / not-present. It deliberately does not remove
+the apt packages, touch this directory's logs, or revert a FORWARD policy that
+`net-up` may have raised. Re-running the round afterwards just means
+`sudo ./setup.sh` (fresh) or `sudo ./round.sh start` if you only undid at the
+round level.
 
 ## Units / boot options
 

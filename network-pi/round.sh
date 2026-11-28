@@ -33,6 +33,7 @@
 #   sudo ./round.sh start      # logs under logs/<stamp>/
 #   sudo ./round.sh stop
 #      ./round.sh status
+#   sudo ./undo.sh             # after the payload deployed: full config restore
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)

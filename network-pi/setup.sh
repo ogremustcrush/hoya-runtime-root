@@ -44,12 +44,36 @@
 #      round.service (`round.sh start|stop`, NOT enabled by default - see the
 #      README's boot-round section). A small hostapd drop-in re-asserts the
 #      address after hostapd takes the interface.
+#   7. Records, under /var/lib/network-pi/, the few facts undo.sh cannot
+#      re-detect later: whether THIS script disabled systemd-resolved, the
+#      ip_forward value found before it was set, and the stock hostapd/dnsmasq
+#      configs (backed up once to *.orig-network-pi next to themselves).
+#      `sudo ./undo.sh` reverses everything this script changed and is meant to
+#      be run once the payload has deployed successfully (README: "Undo").
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/netpi.env"
 
 [ "$(id -u)" = 0 ] || { echo "run as root:  sudo ./setup.sh" >&2; exit 1; }
+
+# State for undo.sh. Written once, kept until undo.sh removes it, so a re-run
+# after a partial setup cannot clobber the true "before" values.
+STATE_DIR=/var/lib/network-pi
+STATE=$STATE_DIR/setup.state
+state_set() {
+  mkdir -p "$STATE_DIR"
+  local tmp
+  tmp=$(mktemp)
+  grep -v "^$1=" "$STATE" >"$tmp" 2>/dev/null || true
+  printf '%s=%s\n' "$1" "$2" >>"$tmp"
+  mv "$tmp" "$STATE"
+}
+mkdir -p "$STATE_DIR"
+if [ ! -f "$STATE" ]; then
+  state_set ip_forward_prev "$(cat /proc/sys/net/ipv4/ip_forward)"
+  state_set resolved_disabled_by_setup 0
+fi
 
 echo "== network-pi setup in $HERE =="
 
@@ -61,6 +85,9 @@ apt-get install -y --no-install-recommends \
   hostapd dnsmasq iptables tcpdump python3-cryptography
 
 # ------------------------------------------------- 2. hostapd config + CONF_FILE
+if [ -f /etc/hostapd/hostapd.conf ] && [ ! -f /etc/hostapd/hostapd.conf.orig-network-pi ]; then
+  cp -a /etc/hostapd/hostapd.conf /etc/hostapd/hostapd.conf.orig-network-pi
+fi
 install -m 0644 "$HERE/hostapd.conf" /etc/hostapd/hostapd.conf
 if grep -q '^#*CONF_FILE=' /etc/default/hostapd 2>/dev/null; then
   sed -i 's|^#\?CONF_FILE=.*|CONF_FILE=/etc/hostapd/hostapd.conf|' /etc/default/hostapd
@@ -116,8 +143,10 @@ UPSTREAM_IP=$(ip route show default 2>/dev/null | awk '/via/ {print $3; exit}')
 UPSTREAM_IP=${UPSTREAM_IP:-1.1.1.1}
 if systemctl is-enabled --quiet systemd-resolved 2>/dev/null || systemctl is-active --quiet systemd-resolved 2>/dev/null; then
   systemctl disable --now systemd-resolved || true
+  state_set resolved_disabled_by_setup 1
   rm -f /etc/resolv.conf
-  printf 'nameserver %s\n' "$UPSTREAM_IP" > /etc/resolv.conf
+  { echo '# network-pi: written by setup.sh in place of the systemd-resolved stub (undo.sh restores it)'
+    printf 'nameserver %s\n' "$UPSTREAM_IP"; } > /etc/resolv.conf
   echo "-- systemd-resolved: disabled; /etc/resolv.conf now names $UPSTREAM_IP (measured default route, fallback 1.1.1.1)"
 else
   echo "-- systemd-resolved: not active here, nothing to disable (host DNS left as found)"
