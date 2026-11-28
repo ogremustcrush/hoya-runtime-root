@@ -286,6 +286,16 @@ fingerprint, the relevant `ghost_run.log` tail, and the
 something actionable, since the exploit fails probabilistically by
 design.
 
+## Prior work and sources
+
+This project stands on published work: the ODM-partition root method
+comes from the Echo Show 8 Gen 3 ("rhodes") root thread on XDA, the
+below-Android hardware facts from the DFRWS teardown of this exact
+model, the exploit and its Amlogic port history from NebuSec and
+R0rt1z2, and the firmware analyzed here from FTVDB's records.
+[CREDITS.md](CREDITS.md) names all of them, with links. Amazon
+firmware is always linked, never mirrored in this repository.
+
 ## License
 
 GPL-3.0, see [LICENSE](LICENSE). Upstream IonStack is Apache-2.0, see
