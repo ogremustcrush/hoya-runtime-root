@@ -53,6 +53,11 @@ Everything that does real work is copied, not rewritten, from
 
 ## Requirements
 
+Verified live 2026-11-28: full cycle (setup → AP join → store install through the round,
+byte-exact → `undo.sh` full restore) on a Pi 5 running Debian 13 (trixie) — one newer OS
+release than the target below, no deltas beyond the two hardenings already folded into
+`setup.sh`/`undo.sh` (a pre-masked `hostapd.service`, and applying the NM unmanage live).
+
 - Raspberry Pi 3B+/4/5 (dual-band) or Pi 3B/Zero 2 W (2.4 GHz only — the unit
   joins fine, the default `hw_mode=g` exists for exactly that), Raspberry Pi OS
   Lite Bookworm or newer. AP mode: `iw list | grep -A4 'Supported interfaces'`
