@@ -80,7 +80,9 @@ Magisk's manager, sized to this one device:
   `.apk` files and installs through the platform's own session API
   (`RootBrokerService` action `INSTALL` does the same programmatically).
   This firmware has **no "Install unknown apps" toggle** — grant it once
-  from a rooted adb shell and it persists across reboots and updates:
+  from a rooted adb shell, after the app is installed (an appops grant
+  for a package that does not exist yet is silently dropped), and it
+  persists across reboots and updates:
 
   ```bash
   adb shell appops set dev.ghostlock.runner android:request_install_packages allow

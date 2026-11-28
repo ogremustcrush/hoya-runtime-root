@@ -111,7 +111,9 @@ this firmware has no unknown-sources UI at all, and the gate is the
 per-app `android:request_install_packages` op, denied by default
 (measured 2026-11-28: the legacy `install_non_market_apps` is already 1;
 the per-app op is what refused). The grant is one rooted-adb command per
-app and survives reboots and updates, lost only on uninstall:
+app and survives reboots and updates, lost on uninstall — and it must be
+granted after the package exists (a grant applied to a not-yet-installed
+package is silently dropped, measured 2026-11-28):
 
 ```bash
 adb shell appops set dev.ghostlock.runner android:request_install_packages allow
