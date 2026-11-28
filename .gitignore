@@ -2,6 +2,8 @@
 app/build/
 app/hoya-runner.apk
 app/assets/ghostpw
+app/assets/su
+persist/build/
 exploit/build/
 exploit/bin/ghostpw
 *.apk

@@ -174,6 +174,12 @@ public final class MainActivity extends Activity {
             }
         });
         buttons.addView(netButton, weight());
+        buttons.addView(button("Persist root", new Runnable() {
+            @Override
+            public void run() {
+                persistNow();
+            }
+        }), weight());
         buttons.addView(button("Clear", new Runnable() {
             @Override
             public void run() {
@@ -515,6 +521,89 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Run anyway", (d, w) -> startRunAndLeave())
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    // ------------------------------------------------------------ persist
+
+    /** Offer to make ADB + root survive reboot (see docs/PERSIST.md). */
+    private void persistNow() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean rooted = Runner.channelAnswersAsRoot(
+                        MainActivity.this, 4_000);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (!rooted) {
+                            append("Persist needs a live root: press \"Get root\""
+                                    + " first. (This run roots the current boot;"
+                                    + " the persist step is what survives the"
+                                    + " next reboot.)");
+                            setStatus("root required first", WARN);
+                            return;
+                        }
+                        showPersistDialog();
+                    }
+                });
+            }
+        }, "persist-check").start();
+    }
+
+    private void showPersistDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Make root survive reboot?")
+                .setMessage("This writes to the device itself:\n\n"
+                        + "• idme fos_flags |= 0x1 — ADB on from every boot\n"
+                        + "• /odm/bin/su — setuid root shell\n"
+                        + "• /odm/etc/selinux CIL permitting the adb shell to run"
+                        + " it, and removal of the precompiled policy pair so"
+                        + " init compiles the CIL in\n\n"
+                        + "The current /odm is copied to " + Persist.BACKUP
+                        + " before anything changes. Reboot afterwards; then"
+                        + " `adb shell /odm/bin/su` is root on every boot."
+                        + " Rollback restores the backup (docs/PERSIST.md).")
+                .setPositiveButton("Write it", (d, w) -> runPersist())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void runPersist() {
+        setStatus("persisting…", WARN);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String[] labels = Persist.stepLabels();
+                String[] steps = Persist.steps(MainActivity.this);
+                boolean ok = labels.length == steps.length && steps.length > 0;
+                for (int i = 0; ok && i < steps.length; i++) {
+                    append("\n== " + labels[i]);
+                    try {
+                        append(Runner.rootCmd(MainActivity.this, steps[i],
+                                115_000).trim());
+                    } catch (Exception e) {
+                        append("step failed: " + e);
+                        ok = false;
+                    }
+                }
+                final boolean done = ok;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        setStatus(done
+                                ? "persisted — reboot, then adb shell /odm/bin/su"
+                                : "persist incomplete — see the log above",
+                                done ? OK : WARN);
+                    }
+                });
+            }
+        }, "ghost-persist").start();
     }
 
     /** Hand the run to the foreground service and exit. */

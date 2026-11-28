@@ -36,6 +36,20 @@ cp "$payload_src" "$here/assets/ghostpw"
 chmod 644 "$here/assets/ghostpw"
 echo "    using $payload_src ($(shasum -a 256 "$payload_src" | cut -c1-16)…)"
 
+echo "==> persistent-root su"
+su_src=${PERSIST_SU:-$root/persist/build/su}
+if [ ! -e "$su_src" ] && command -v zig >/dev/null; then
+  "$root/persist/build.sh" >/dev/null && su_src="$root/persist/build/su"
+fi
+if [ -e "$su_src" ]; then
+  cp "$su_src" "$here/assets/su"
+  chmod 644 "$here/assets/su"
+  echo "    using $su_src ($(shasum -a 256 "$su_src" | cut -c1-16)…)"
+else
+  echo "WARNING: no persist su (run persist/build.sh or set PERSIST_SU=);" >&2
+  echo "         the APK builds but \"Persist root\" will report the payload missing." >&2
+fi
+
 rm -rf "$out"
 mkdir -p "$out/gen" "$out/classes" "$out/dex"
 

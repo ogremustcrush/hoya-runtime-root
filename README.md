@@ -30,6 +30,14 @@ This exploit gives runtime-only root: it patches a running process's
 credentials and sets SELinux permissive, so a reboot clears it. It does
 not touch the bootloader or `dm-verity`.
 
+The app also has **Persist root**: one action that writes a setuid `su`
+and a small SELinux policy into `/odm`, after which `adb shell
+/odm/bin/su` is root on every boot with no exploit run. It needs one
+rooted boot to perform its writes, and nothing more — see
+[docs/PERSIST.md](docs/PERSIST.md). What is and is not true about this
+device's bootloader, measured on one unit, is written up in
+[docs/UNLOCK.md](docs/UNLOCK.md).
+
 ## Contents
 
 | Path | What |
@@ -37,8 +45,12 @@ not touch the bootloader or `dm-verity`.
 | `exploit/src/` | Exploit sources for target `hoya-PS75741.7082N` |
 | `exploit/build.sh` | Cross-compile `ghostpw` with `zig cc` (aarch64-linux-musl) → `exploit/build/ghostpw` |
 | `app/` | "GhostLock Runner" APK, plain Java, no Gradle |
+| `persist/` | Persistent-root `su` source + `build.sh` (aarch64, static musl) |
 | `docs/DEVICE.md` | Device facts, exploit recipe, tuning knobs, root mailbox |
 | `docs/APP.md` | App architecture, build and file layout |
+| `docs/PERSIST.md` | Persistent root: what the action writes, why it works, rollback |
+| `docs/UNLOCK.md` | Measured state of every below-Android write path |
+| `network-pi/` | Raspberry Pi access-point package for the store-install round that sideloads the APK |
 | `tools/measure.sh` | Measures the exploit's success rate over N clean-boot runs |
 | `app/store/` | Store icons for LAT: `tablet_large_icon.png` (512x512, transparent), `fire_tv_icon.png` (1280x720, opaque), and their SVG sources |
 | `CREDITS.md` | Upstream provenance (NebuSec/CyberMeowfia IonStack, Apache-2.0; KernelSnitch, MIT) |
@@ -53,6 +65,11 @@ No binaries are committed.
 ```
 
 - `exploit/build.sh` needs `zig` (`brew install zig`).
+- `app/build.sh` also stages the persistent-root payload: it uses
+  `persist/build/su` (building it with `persist/build.sh` when `zig` is
+  available, or whatever `PERSIST_SU=/path/to/su` names) as the APK
+  asset `su`. Without it the APK still builds; "Persist root" then
+  reports the payload missing.
 - `app/build.sh` needs a JDK plus Android build-tools 34 and platform
   android-30 (`ANDROID_SDK_ROOT` / `ANDROID_HOME`, or the default
   `~/Library/Android/sdk`). It takes the payload from `GHOSTPW=/path/to/ghostpw`
@@ -85,11 +102,14 @@ device through the Appstore.
 
 Read these before running anything.
 
-- **Root is per-boot.** A reboot clears it. Nothing here tries to make
-  root survive a reboot: this exploit only patches a running process, so
-  persistence would mean a separate approach. I have not attempted a
-  bootloader unlock, so I cannot say whether one is possible on this
-  device; it may be.
+- **Root is per-boot — until you persist it.** A reboot clears a run's
+  root, and the exploit itself can only ever patch the running kernel.
+  The **Persist root** action is the separate approach: it writes a
+  setuid `su` and a permissive shell domain into `/odm`, and root then
+  survives every reboot ([docs/PERSIST.md](docs/PERSIST.md)). The
+  bootloader is a different question: every below-Android write path on
+  this device is gated by code inside the signed bootloader, measured in
+  [docs/UNLOCK.md](docs/UNLOCK.md).
 - **Force-stopping the app kills root.** `ghost_rootd` reparents to
   init but stays in the app's cgroup, so force-stop or a normal kill
   takes the daemon with it. Root is then gone until you run the exploit
@@ -107,8 +127,11 @@ Read these before running anything.
   one device, with a run taking 1 to 4 minutes. A failure needs a reboot
   before retrying, and your own device may land well above or below that
   figure. See [Success rate](#success-rate).
-- **No uninstall path for root.** Root lives only in memory, so a reboot
-  is the reset. There is nothing to uninstall, and nothing to clean up.
+- **Uninstalling resets only the runtime root.** Runtime root lives in
+  memory, so a reboot is the reset and there is nothing to clean up. The
+  persistent install is not removed by uninstalling or rebooting; undo it
+  by restoring the ODM backup the action takes first
+  ([docs/PERSIST.md](docs/PERSIST.md) — Rollback).
 
 ## Using the app
 
@@ -128,6 +151,12 @@ Read these before running anything.
    shell** are always available; the network shell also works without
    root (`nc <device-ip> 4444`; unauthenticated, so enable it
    deliberately).
+7. To keep root across reboots: with root up, tap **Persist root**,
+   confirm, and reboot when it reports `PERSIST-INSTALLED`. It backs up
+   `/odm` first, is safe to re-run after a partial failure, and verifies
+   what it wrote. After the reboot, `adb connect <device-ip>:5555` and
+   `adb shell /odm/bin/su` is a root shell on every boot — no exploit
+   run needed. See [docs/PERSIST.md](docs/PERSIST.md).
 
 Headless trigger over adb:
 
