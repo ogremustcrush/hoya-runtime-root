@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- Served at GET / on the pointed store host, so anything that reaches this
+     page over HTTPS has completed a handshake with certs/dl-aaa-served-chain.pem
+     (only a browser read gets a page; the store client's POST / gets
+     appbundle.json instead - https-serve.py method-scoping). -->
+<html><head><title>hoya network-pi round: armed</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="font-family: sans-serif; margin: 2em">
+<h1>hoya network-pi round: armed</h1>
+<p>If you can read this, your TLS reached this Pi and verified the
+AAA-anchored chain it served. The store round is live: pointed store names
+answer here, refused update names answer NXDOMAIN, everything else relays
+to the real internet through this box.</p>
+<p>The store client itself does not fetch this page - it POSTs a JSON service
+body to this path and gets <code>files/appbundle.json</code>. Seeing this page
+on a device browser means the certificate path works for that device.</p>
+</body></html>

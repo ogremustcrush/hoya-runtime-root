@@ -1,0 +1,4 @@
+# created at runtime by round.sh / left by the user
+logs/
+files/candidate.apk
+files/apk-identity.env

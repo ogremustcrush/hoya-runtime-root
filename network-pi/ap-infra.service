@@ -1,0 +1,19 @@
+# network-pi AP infrastructure: the wlan0 address, ip_forward, and the NAT
+# masquerade out of the uplink, at every boot, BEFORE hostapd and dnsmasq
+# start (dnsmasq binds wlan0's address with bind-interfaces and must find it
+# there). Runs the same idempotent `round.sh net-up` a round start runs.
+# setup.sh installs this to /etc/systemd/system/ap-infra.service with
+# /opt/network-pi replaced by the directory it was run from.
+[Unit]
+Description=network-pi AP address + NAT masquerade (wlan0 AP out the uplink)
+After=network-online.target
+Wants=network-online.target
+Before=hostapd.service dnsmasq.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/network-pi/round.sh net-up
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+# The store round as a boot service (OPTIONAL - deliberately not enabled by
+# setup.sh; `sudo systemctl enable round` is the explicit choice). When enabled,
+# every boot arms the round: DNS pointing + the store HTTPS answers + the
+# 24 h-bounded capture, torn down on stop/shutdown by `round.sh stop`.
+# Without it, run the round by hand: sudo /opt/network-pi/round.sh start.
+# setup.sh installs this to /etc/systemd/system/round.service with
+# /opt/network-pi replaced by the directory it was run from.
+[Unit]
+Description=network-pi store round (dns-rewrite + https-serve + capture)
+After=ap-infra.service hostapd.service dnsmasq.service
+Wants=ap-infra.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/network-pi
+ExecStart=/opt/network-pi/round.sh start
+ExecStop=/opt/network-pi/round.sh stop
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target
