@@ -159,7 +159,7 @@ status() {
   echo "== nat / forward (AP infrastructure, owned by ap-infra.service, not by the round) =="
   $SUDO iptables -t nat -S POSTROUTING 2>/dev/null | sed 's/^/  /' || true
   echo "  ip_forward=$(cat /proc/sys/net/ipv4/ip_forward) (want 1)"
-  echo "== forward-block ($NFT_TABLE: connections to addresses the refused names resolved to) =="
+  echo "== forward-block + dns-force ($NFT_TABLE: dropped = refused-name addresses + escaped DNS + DoT/DoH) =="
   if $SUDO nft list table inet "$NFT_TABLE" >/dev/null 2>&1; then
     $SUDO nft list table inet "$NFT_TABLE" | grep -o 'counter packets [0-9]*' \
       | awk '{ s += $3 } END { print "  forward packets dropped: " s+0 }' || true
@@ -232,6 +232,35 @@ $SUDO nft add set inet "$NFT_TABLE" updates6 '{ type ipv6_addr; }'
 $SUDO nft add chain inet "$NFT_TABLE" forward '{ type filter hook forward priority 0; policy accept; }'
 $SUDO nft add rule inet "$NFT_TABLE" forward ip daddr @updates counter drop
 $SUDO nft add rule inet "$NFT_TABLE" forward ip6 daddr @updates6 counter drop
+
+# DNS forcing: a client here sometimes asks a hardcoded public resolver instead
+# of the one DHCP gave it (measured 2026-11-28, a real round: plain udp/53
+# from the unit to 8.8.8.8 for telephony names - the update names were safe
+# ONLY because that stack did not use the escape for them). Force every DNS
+# from the AP subnet through this round's resolver and drop the encrypted
+# escapes: DoT (853) entirely, and DoH at the well-known public endpoints
+# (it rides 443, so its published addresses are what can be matched).
+# Form notes, measured on the round host's nft: dnat needs a type nat
+# prerouting chain (numeric -100; the "priority dst" spelling is newer), and
+# v6 has no address to DNAT to here - v6 DNS escapes are dropped, and the
+# device used only v4 in every observed round.
+$SUDO nft add chain inet "$NFT_TABLE" dnsnat '{ type nat hook prerouting priority -100; }'
+$SUDO nft add rule inet "$NFT_TABLE" dnsnat ip saddr "$AP_NET" \
+  meta l4proto { tcp, udp } th dport 53 ip daddr != "$ME" counter dnat to "$ME":53
+$SUDO nft add set inet "$NFT_TABLE" dns4 '{ type ipv4_addr; }'
+$SUDO nft add set inet "$NFT_TABLE" dns6 '{ type ipv6_addr; }'
+$SUDO nft add element inet "$NFT_TABLE" dns4 \
+  '{ 8.8.8.8, 8.8.4.4, 9.9.9.9, 149.112.112.112, 1.1.1.1, 1.0.0.1, 162.159.61.1 }'
+$SUDO nft add element inet "$NFT_TABLE" dns6 \
+  '{ 2001:4860:4860::8888, 2001:4860:4860::8844, 2620:fe::fe, \
+     2606:4700:4700::1111, 2606:4700:4700::1001 }'
+$SUDO nft add rule inet "$NFT_TABLE" forward ip6 saddr 2000::/3 \
+  meta l4proto { tcp, udp } th dport 53 counter drop
+$SUDO nft add rule inet "$NFT_TABLE" forward meta l4proto tcp th dport 853 counter drop
+$SUDO nft add rule inet "$NFT_TABLE" forward ip saddr "$AP_NET" \
+  ip daddr @dns4 tcp dport 443 counter drop
+$SUDO nft add rule inet "$NFT_TABLE" forward ip6 saddr 2000::/3 \
+  ip6 daddr @dns6 tcp dport 443 counter drop
 
 REWRITE=""
 for n in $POINTED; do REWRITE="$REWRITE --rewrite $n=$ME"; done

@@ -92,7 +92,15 @@ and pick any app; the install downloads our `candidate.apk`. That channel — th
 unit's own system-privileged store client installing a file we serve — is what
 this project proved end to end (hoya-jailbreak README, 2026-11-14 sections).
 While the round runs the unit also cannot OTA itself (every update name answers
-NXDOMAIN and their learned addresses are forward-dropped).
+NXDOMAIN and their learned addresses are forward-dropped). The round also
+FORCES DNS: a measured escape (2026-11-28) showed the unit's own stack asking
+a hardcoded public resolver — plain udp/53 to 8.8.8.8 — instead of the
+DHCP-provided one, so port 53 from the AP subnet is DNAT-ed to this round's
+resolver whatever server the client asks, DoT (tcp/853) is dropped, and DoH is
+dropped at the well-known public endpoints (it rides 443, so its published
+addresses are what can be matched). A good next-round check: names that used
+to escape (`*.sip-edge.amc.amazon.dev`, `dss-na.amazon.com`) should now show
+up in `dns.log` instead.
 
 **Armed = required:** with the recommended `dnsmasq.conf`, all DNS forwards to
 `dns-rewrite.py`, so **when no round is running the device joins the Wi-Fi but
