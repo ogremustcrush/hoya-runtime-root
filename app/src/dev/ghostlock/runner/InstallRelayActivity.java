@@ -39,6 +39,7 @@ public final class InstallRelayActivity extends Activity {
     private ResultReceiver reply;
     private boolean started;
     private File staged;
+    private TextView labelView;
 
     private final BroadcastReceiver result = new BroadcastReceiver() {
         @Override
@@ -72,6 +73,7 @@ public final class InstallRelayActivity extends Activity {
         view.setTextSize(17f);
         view.setPadding(dp(24), dp(24), dp(24), dp(24));
         setContentView(view);
+        labelView = view;
 
         reply = getIntent().<ResultReceiver>getParcelableExtra(EXTRA_REPLY);
         Uri uri = getIntent().getData();
@@ -154,9 +156,12 @@ public final class InstallRelayActivity extends Activity {
 
     private void confirm(Uri src, String summary, String caller) {
         if (summary.startsWith("cannot") || summary.startsWith("not a")) {
-            say(summary);
+            // Leave the screen up: the reason (usually a missing storage
+            // grant) is the thing the user needs to read.
+            say(summary + "\n\nIf this is a file:// path on shared storage, the"
+                    + " storage read grant is missing (one-time):\nadb shell pm grant "
+                    + getPackageName() + " android.permission.READ_EXTERNAL_STORAGE");
             answerFailed(summary);
-            finish();
             return;
         }
         new AlertDialog.Builder(this)
@@ -234,7 +239,9 @@ public final class InstallRelayActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                ((TextView) findViewById(android.R.id.content)).setText(text);
+                if (labelView != null && !isFinishing()) {
+                    labelView.setText(text);
+                }
             }
         });
     }

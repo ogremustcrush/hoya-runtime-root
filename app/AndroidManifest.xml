@@ -15,6 +15,10 @@
 
     <!-- Network shell listener (only runs when the user enables it). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only to READ APK files the user opens from shared storage through
+         the installer (file:// URIs need it below API 30). Granted once:
+         `pm grant <pkg> android.permission.READ_EXTERNAL_STORAGE`. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- Required for the foreground service that hosts the exploit run. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- The one grant that lets this app install APKs on behalf of apps the
