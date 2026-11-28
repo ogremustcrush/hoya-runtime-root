@@ -15,7 +15,9 @@
 #   2. Installs hostapd.conf -> /etc/hostapd/hostapd.conf and makes
 #      /etc/default/hostapd's CONF_FILE point at it (the distro ships that line
 #      commented out and the unit then fails with "Interface wlan0 not found"
-#      style errors, so this edit is required, not cosmetic).
+#      style errors, so this edit is required, not cosmetic). If some earlier
+#      setup (an existing AP-manager tool is known to do this) masked hostapd.service,
+#      it is unmasked here and recorded, so undo.sh puts the mask back.
 #   3. Installs dnsmasq.conf OVER /etc/dnsmasq.conf after backing the stock file
 #      up once to /etc/dnsmasq.conf.orig-network-pi. The distro unit runs
 #      `/usr/sbin/dnsmasq -k`, which reads that exact path; /etc/dnsmasq.d is
@@ -85,6 +87,11 @@ apt-get install -y --no-install-recommends \
   hostapd dnsmasq iptables tcpdump python3-cryptography
 
 # ------------------------------------------------- 2. hostapd config + CONF_FILE
+if systemctl is-enabled hostapd.service 2>/dev/null | grep -q '^masked'; then
+  state_set hostapd_was_masked 1
+  systemctl unmask hostapd.service
+  echo "-- hostapd: unit was masked by an earlier setup; unmasked (undo.sh will re-mask)"
+fi
 if [ -f /etc/hostapd/hostapd.conf ] && [ ! -f /etc/hostapd/hostapd.conf.orig-network-pi ]; then
   cp -a /etc/hostapd/hostapd.conf /etc/hostapd/hostapd.conf.orig-network-pi
 fi
@@ -113,7 +120,13 @@ if systemctl is-active --quiet NetworkManager 2>/dev/null; then
 [keyfile]
 unmanaged-devices=interface-name:wlan0
 NM
-  echo "-- NetworkManager: wlan0 marked unmanaged (takes effect on its next start; not restarting it now to keep eth0 up)"
+  # The drop-in needs an NM restart to take effect, and restarting NM now would
+  # interrupt the uplink. Apply the same thing live instead (measured on a
+  # trixie/NM box: without this, NM reconnects its saved client network on
+  # wlan0 a few minutes into the round and kicks the AP's clients):
+  nmcli device set "$AP_IFACE" managed no 2>/dev/null || true
+  nmcli device disconnect "$AP_IFACE" 2>/dev/null || true
+  echo "-- NetworkManager: wlan0 marked unmanaged (drop-in + live 'managed no'; not restarting NM to keep the uplink)"
 fi
 if systemctl is-active --quiet dhcpcd 2>/dev/null && ! grep -q 'network-pi' /etc/dhcpcd.conf 2>/dev/null; then
   cat >> /etc/dhcpcd.conf <<DHCP

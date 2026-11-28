@@ -59,6 +59,10 @@ done
 rm -f /etc/systemd/system/ap-infra.service /etc/systemd/system/round.service \
       /etc/systemd/system/hostapd.service.d/50-network-pi-netup.conf
 rmdir /etc/systemd/system/hostapd.service.d 2>/dev/null || true
+if [ "$(state_get hostapd_was_masked)" = "1" ]; then
+  ln -sf /dev/null /etc/systemd/system/hostapd.service
+  echo "   hostapd.service: re-masked (the state setup.sh found it in)"
+fi
 systemctl daemon-reload
 echo "   unit files + hostapd drop-in removed"
 
