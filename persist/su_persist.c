@@ -1,7 +1,11 @@
 /* su — persistent setuid root for hoya (Echo Show 15 Gen 1).
  *
- * Runs /system/bin/su sh as root on the current stdin/stdout, so
+ * Runs /system/bin/sh as root on the current stdin/stdout, so
  * `echo 'id' | /odm/bin/su` from an adb shell returns root output.
+ * Executed by any other app it enforces the Runner app's grant list:
+ * only packages the user allowed there (plus the adb shell, uid 0, and
+ * the Runner itself) get a root shell; everything else is refused with
+ * instructions, exit 126. See the enforcement gate below and docs/APP.md.
  * The aarch64 static-musl link is deliberate: it carries no PT_LOAD
  * alignment requirements, which is the format this device's ARM Bionic
  * linker rejects in 32-bit static-pie binaries ("TLS segment is
@@ -113,10 +117,100 @@ static int self_install(void) {
   return 1;
 }
 
+/* ---------------------------------------------------------------------
+ * Enforcement gate. This binary is the policy point for root: the Runner
+ * app's broker and this su share ONE store — root_grants.xml in the
+ * Runner's private dir — and the ODM policy (odm_sepolicy.cil) puts every
+ * caller who execs su into one dedicated permissive "su" domain, so the
+ * kernel alone never decides that a package gets root.
+ *
+ * Always allowed: uid 0 (a root daemon), uid 2000 (the adb shell — the
+ * documented admin path this root exists for), and the Runner app itself,
+ * which must be able to write its own /odm files and answer other apps'
+ * requests without recursing. Anyone else needs an explicit "always"
+ * grant; everything else — unknown uid, missing store, read errors,
+ * "deny", anything not "always" — is denied, loudly. Fail closed.
+ */
+#define RUNNER_PKG "dev.ghostlock.runner"
+#define GRANTS_FILE "/data/data/" RUNNER_PKG "/shared_prefs/root_grants.xml"
+#define PACKAGES_LIST "/data/system/packages.list"
+
+static int slurp(const char *path, char *buf, size_t cap) {
+  FILE *f = fopen(path, "re");
+  if (!f) {
+    return -1;
+  }
+  size_t n = 0;
+  while (n + 1 < cap) {
+    size_t r = fread(buf + n, 1, cap - 1 - n, f);
+    if (r == 0) {
+      break;
+    }
+    n += r;
+  }
+  fclose(f);
+  buf[n] = '\0';
+  return (int)n;
+}
+
+/* First field of the line in packages.list whose uid field matches. */
+static int pkg_for_uid(char *list, uid_t uid, char *out, size_t cap) {
+  char *line = list;
+  while (line && *line) {
+    char *nl = strchr(line, '\n');
+    if (nl) {
+      *nl = '\0';
+    }
+    unsigned u;
+    char name[256];
+    if (sscanf(line, "%255s %u", name, &u) == 2 && u == (unsigned)uid) {
+      snprintf(out, cap, "%s", name);
+      return 0;
+    }
+    line = nl ? nl + 1 : NULL;
+  }
+  return -1;
+}
+
+static int caller_allowed(void) {
+  uid_t uid = getuid();
+  if (uid == 0 || uid == 2000) {
+    return 1;
+  }
+  static char pkg[256];
+  static char buf[1 << 20];
+  if (slurp(PACKAGES_LIST, buf, sizeof buf) < 0 ||
+      pkg_for_uid(buf, uid, pkg, sizeof pkg) != 0) {
+    fprintf(stderr, "su: denied — no package owns uid %u\n", uid);
+    return 0;
+  }
+  if (strcmp(pkg, RUNNER_PKG) == 0) {
+    return 1; /* the manager bootstraps its own writes */
+  }
+  if (slurp(GRANTS_FILE, buf, sizeof buf) < 0) {
+    fprintf(stderr,
+            "su: denied for %s — no grants recorded yet. Open GhostLock"
+            " Runner and approve a request from this app.\n", pkg);
+    return 0;
+  }
+  char needle[300];
+  snprintf(needle, sizeof needle, "name=\"g_%s\">always<", pkg);
+  if (strstr(buf, needle)) {
+    return 1;
+  }
+  fprintf(stderr,
+          "su: denied for %s — ask GhostLock Runner (Root for other apps)"
+          " and choose Always, or ask it through the broker.\n", pkg);
+  return 0;
+}
+
 int main(void) {
-  if (getuid() != 0) {
+  if (geteuid() != 0) {
     self_install();
     return 1; /* reached when the exec'd copy is still not root */
+  }
+  if (!caller_allowed()) {
+    return 126;
   }
   if (setresgid(0, 0, 0) != 0 || setresuid(0, 0, 0) != 0) {
     fprintf(stderr, "su: setres*id failed: %s\n", strerror(errno));

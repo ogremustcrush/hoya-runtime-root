@@ -16,6 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.util.Map;
 
 import java.util.ArrayDeque;
 
@@ -42,6 +43,7 @@ public final class MainActivity extends Activity {
     private TextView banner;
     private TextView console;
     private ScrollView scroller;
+    private LinearLayout grantsBox;
     private Switch netSwitch;
     private Switch bootRootSwitch;
     private EditText keyInput;
@@ -250,9 +252,133 @@ public final class MainActivity extends Activity {
         root.addView(scroller, scrollerParams);
         root.addView(toggles);
         root.addView(keyRow);
+
+        // Root for other apps: every stored decision lives in the store
+        // this app's su enforces, and editing it here IS the policy —
+        // revoking takes effect on that app's very next root request.
+        TextView grantsTitle = new TextView(this);
+        grantsTitle.setText("ROOT FOR OTHER APPS");
+        grantsTitle.setTextSize(13);
+        grantsTitle.setTextColor(DIM);
+        grantsTitle.setLetterSpacing(0.12f);
+        grantsTitle.setPadding(dp(2), dp(14), 0, dp(2));
+        grantsBox = new LinearLayout(this);
+        grantsBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(grantsTitle);
+        root.addView(grantsBox);
+        refreshGrants();
+
         root.addView(buttons);
         syncTogglesFromPrefs();
         return root;
+    }
+
+    /** Rebuilds the grants list from the store + live requests. Cheap:
+     *  the store is a handful of prefs entries. Called on build, on
+     *  resume, and after every change made here. */
+    private void refreshGrants() {
+        if (grantsBox == null) {
+            return;
+        }
+        grantsBox.removeAllViews();
+        java.util.SortedMap<String, String> stored =
+                RootBrokerService.storedGrants(this);
+        Map<String, String> pending = RootBrokerService.pendingRequests();
+        if (stored.isEmpty() && pending.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setTextSize(13);
+            none.setTextColor(DIM);
+            none.setText("No app has asked for root yet. Any app can bind "
+                    + "dev.ghostlock.runner/.RootBrokerService; direct "
+                    + "/odm/bin/su calls are allowed only for apps listed "
+                    + "here as allowed.");
+            grantsBox.addView(none);
+            return;
+        }
+        android.content.pm.PackageManager pm = getPackageManager();
+        for (Map.Entry<String, String> e : stored.entrySet()) {
+            addGrantRow(pm, e.getKey(), e.getValue());
+        }
+        for (Map.Entry<String, String> e : pending.entrySet()) {
+            if (!stored.containsKey(e.getKey())) {
+                addGrantRow(pm, e.getKey(), "pending");
+            }
+        }
+    }
+
+    private void addGrantRow(android.content.pm.PackageManager pm,
+                             final String pkg, String state) {
+        String label = pkg;
+        try {
+            label = String.valueOf(pm.getApplicationLabel(
+                    pm.getApplicationInfo(pkg, 0)));
+        } catch (Exception ignored) {
+        }
+        LinearLayout rowText = new LinearLayout(this);
+        rowText.setOrientation(LinearLayout.VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(label + "  " + ("always".equals(state) ? "— allowed"
+                : "deny".equals(state) ? "— blocked" : "— awaiting an answer"));
+        name.setTextSize(15);
+        name.setTextColor("always".equals(state) ? 0xFF34D399
+                : "deny".equals(state) ? 0xFFF87171 : TEXT);
+        TextView sub = new TextView(this);
+        sub.setText(pkg);
+        sub.setTextSize(11);
+        sub.setTextColor(DIM);
+        rowText.addView(name);
+        rowText.addView(sub);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        if (!"always".equals(state)) {
+            buttons.addView(smallButton("Allow", new Runnable() {
+                @Override
+                public void run() {
+                    RootBrokerService.setGrant(MainActivity.this, pkg,
+                            RootBrokerService.GRANT_ALWAYS);
+                    refreshGrants();
+                }
+            }));
+        }
+        if (!"deny".equals(state)) {
+            buttons.addView(smallButton("Block", new Runnable() {
+                @Override
+                public void run() {
+                    RootBrokerService.setGrant(MainActivity.this, pkg,
+                            RootBrokerService.GRANT_DENY);
+                    refreshGrants();
+                }
+            }));
+        }
+        if (!"pending".equals(state)) {
+            buttons.addView(smallButton("Forget", new Runnable() {
+                @Override
+                public void run() {
+                    RootBrokerService.setGrant(MainActivity.this, pkg, null);
+                    refreshGrants();
+                }
+            }));
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
+        row.addView(rowText, weight());
+        row.addView(buttons, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        grantsBox.addView(row);
+    }
+
+    /** button() at menu scale: the grant rows need three to fit one line. */
+    private Button smallButton(String label, Runnable action) {
+        Button b = button(label, action);
+        b.setTextSize(12);
+        b.setPadding(dp(10), b.getPaddingTop() / 2, dp(10),
+                b.getPaddingBottom() / 2);
+        return b;
     }
 
     private void styleToggle(Switch sw) {

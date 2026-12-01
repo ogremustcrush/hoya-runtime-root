@@ -73,6 +73,8 @@ public final class RootBrokerService extends Service {
 
     static final String GRANTS = "root_grants";
     static final String GRANT_ALWAYS = "always";
+    /** A decision the user can flip back in the app; auto-refuses without prompting. */
+    static final String GRANT_DENY = "deny";
 
     private static final long PROMPT_TIMEOUT_MS = 90_000;
     private static final long CMD_TIMEOUT_MS = 15_000;
@@ -201,6 +203,12 @@ public final class RootBrokerService extends Service {
             runScript(ctx, pkg, cmd, reply);
             return;
         }
+        if (GRANT_DENY.equals(grants.getString("g_" + pkg, null))) {
+            out.putString(EXTRA_OUT, "blocked: this app is denied in GhostLock"
+                    + " Runner (Root for other apps) — change it there");
+            reply.send(RESULT_DENIED, out);
+            return;
+        }
         if (PENDING.containsKey(pkg)) {
             out.putString(EXTRA_OUT, "a request from this app is already awaiting approval");
             reply.send(RESULT_BUSY, out);
@@ -227,6 +235,41 @@ public final class RootBrokerService extends Service {
         ctx.startActivity(prompt);
     }
 
+    /** Persisted per-package decisions ("always"/"deny"), keyed by package.
+     *  This is the store the /odm su enforces — editing it IS the policy. */
+    static java.util.SortedMap<String, String> storedGrants(Context ctx) {
+        java.util.TreeMap<String, String> out = new java.util.TreeMap<>();
+        for (Map.Entry<String, ?> e : ctx.getSharedPreferences(GRANTS,
+                Context.MODE_PRIVATE).getAll().entrySet()) {
+            if (e.getKey().startsWith("g_") && e.getValue() instanceof String) {
+                out.put(e.getKey().substring(2), (String) e.getValue());
+            }
+        }
+        return out;
+    }
+
+    /** One write, synchronous: the UI flips a decision and su sees it on
+     *  the app's very next exec. null value removes the entry (re-prompts). */
+    static void setGrant(Context ctx, String pkg, String value) {
+        SharedPreferences.Editor ed = ctx.getSharedPreferences(GRANTS,
+                Context.MODE_PRIVATE).edit();
+        if (value == null) {
+            ed.remove("g_" + pkg);
+        } else {
+            ed.putString("g_" + pkg, value);
+        }
+        ed.commit();
+    }
+
+    /** Requests awaiting an on-device answer right now: package -> label. */
+    static Map<String, String> pendingRequests() {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, Pending> e : PENDING.entrySet()) {
+            out.put(e.getKey(), e.getValue().label);
+        }
+        return out;
+    }
+
     /** RootPromptActivity's buttons land here (any thread). */
     static void decide(Context ctx, String pkg, int decision) {
         final Pending p = PENDING.remove(pkg);
@@ -235,16 +278,17 @@ public final class RootBrokerService extends Service {
         }
         WORK.removeCallbacks(p.timeout);
         if (decision == DECIDE_DENY) {
+            setGrant(ctx, pkg, GRANT_DENY);
             Bundle b = new Bundle();
-            b.putString(EXTRA_OUT, "denied on the device");
+            b.putString(EXTRA_OUT, "denied on the device (remembered; change"
+                    + " it in GhostLock Runner)");
             p.reply.send(RESULT_DENIED, b);
             return;
         }
         if (decision == DECIDE_ONCE) {
             ALLOWED_ONCE.add(pkg);
         } else {
-            ctx.getSharedPreferences(GRANTS, Context.MODE_PRIVATE)
-                    .edit().putString("g_" + pkg, GRANT_ALWAYS).apply();
+            setGrant(ctx, pkg, GRANT_ALWAYS);
         }
         WORK.post(new Runnable() {
             @Override

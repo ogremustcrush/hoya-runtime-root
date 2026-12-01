@@ -1,0 +1,31 @@
+; hoya persistent-root policy (Echo Show 15 Gen 1). Init compiles this
+; from source: /odm/etc/selinux/precompiled_sepolicy and its hash companion
+; were removed by the Persist action (docs/PERSIST.md). Everything the
+; device was measured to need is below; keep old lines unless the
+; measurement that produced them changes.
+
+; --- S3b: the adb path. shell/adbd permissive (getenforce still reports
+; Enforcing; every other domain stays enforcing), and the shell may exec
+; binaries in its own data dir.
+(allow shell shell_data_file (file (execute execute_no_trans read open getattr)))
+(allow shell self (process (setuid setgid)))
+(typepermissive shell)
+(typepermissive adbd)
+
+; --- S3c + enforcer: /odm/bin/su (labelled su_exec by the write step) is
+; executable by every app domain, and executing it transitions into a
+; dedicated "su" domain instead of running as root inside the caller's
+; domain. Making su permissive restricts nothing that is not already
+; restricted: the binary (persist/su_persist.c) is the enforcement point,
+; granting root only to callers the Runner app's grant list (broker "Root
+; for other apps") allows. Apps themselves stay enforcing and unchanged.
+(type su)
+(type su_exec)
+(roletype object_r su)
+(roletype object_r su_exec)
+(typeattribute su domain)
+(typepermissive su)
+(type_transition appdomain su_exec : process su)
+(allow appdomain su_exec (file (execute execute_no_trans read open getattr map)))
+; path traversal to the binary: /odm/bin is an original (odm_file) directory
+(allow appdomain odm_file (dir (search)))
