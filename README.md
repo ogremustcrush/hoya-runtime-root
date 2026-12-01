@@ -35,15 +35,22 @@ thing more legally and less completely.) You are running a kernel
 exploit against locked-down retail firmware, on purpose, on hardware you
 agreed to own.
 
-This exploit gives runtime-only root: it patches a running process's
-credentials and sets SELinux permissive, so a reboot clears it. It does
-not touch the bootloader or `dm-verity`.
+There are two roots here, and it helps to keep them straight. The
+**runtime root** is what the exploit itself gives: it patches a running
+process's credentials and sets SELinux permissive, so a reboot clears
+it. That transience is the safety property — a reboot always restores a
+stock device, bootloader and `dm-verity` untouched.
 
-The app also has **Persist root**: one action that writes a setuid `su`
-and a small SELinux policy into `/odm`, after which `adb shell
-/odm/bin/su` is root on every boot with no exploit run. It needs one
-rooted boot to perform its writes, and nothing more — see
-[docs/PERSIST.md](docs/PERSIST.md). What is and is not true about this
+**Persistent root is the intended steady state**, and it is a one-time
+step: on any one rooted boot, the app's **ADB at boot** toggle (the
+"Persist root" action) writes a setuid `su`, a small SELinux policy,
+and the boot flag into `/odm` — after that, every boot has root with no
+exploit run at all (`adb shell /odm/bin/su`, and anything the ODM
+policy grants). A fresh install therefore roots once; a persisted device
+never needs to run the exploit again. Those writes are boot-critical,
+which is why they sit behind one explicit switch rather than happening
+automatically — the app asks before writing, once, ever. Rollback is a
+raw image restore — see [docs/PERSIST.md](docs/PERSIST.md). What is and is not true about this
 device's bootloader, measured on one unit, is written up in
 [docs/UNLOCK.md](docs/UNLOCK.md).
 
@@ -55,6 +62,56 @@ on — including after a power cycle, when the app is the only thing left
 that can reach root. (This is the write that ends the `adb:
 unauthorized` dead-end: installing a key needs root, and root via adb
 needs a key.)
+
+## First install: the network-pi store round
+
+Before there is root, there is only the store. Fire OS will not install
+anything that did not come through Amazon's store client over signed
+TLS — no sideload, and no adb yet. The **network-pi** round is the way
+onto a virgin device, and it is how this app itself gets installed.
+
+A Raspberry Pi becomes the Wi-Fi access point the device joins. Its DNS
+responder points the store's own service hosts at the Pi; a TLS server
+here answers them with a locally-minted certificate chain the store
+client trusts, answers the store's JSON calls from prepared files, and
+serves **whichever APK is staged in `files/candidate.apk`** in place of
+one chosen catalog app. The device installs through its own store UI,
+remote only, and the bytes arrive byte-exact — verified by hashing the
+reinstalled APK. The round also refuses the update domains, forces every
+DNS query through its resolver, and passively captures the session.
+
+Two hard caveats, both learned the expensive way:
+
+- **Tested on one firmware build.** The certificate chain, the store
+  JSON shapes, the download host — all of it was proven on a single
+  Echo Show 15 at build `hoya_PS75741.7082N`. Other builds may differ
+  in any of it; treat this as one-unit truth, not device-family truth.
+- **Run it immediately after a factory reset.** A device that has sat
+  on an ordinary network downloads a certificate-revocation list that
+  revokes the chain this round stands on; once it has it, the store
+  rejects our server and installs stop landing. Freshly reset, the round
+  works. After the CRL arrives, the only undo is another factory reset —
+  which erases the device, so a unit that already has root should not
+  use this round at all: install over adb, from F-Droid, or through the
+  app's own installer instead.
+
+Usage — full documentation in [network-pi/README.md](network-pi/README.md):
+
+```sh
+# clean Debian on the Pi: copy network-pi/ to /opt, then
+sudo /opt/network-pi/setup.sh                    # AP + services, one time
+cp myapp.apk /opt/network-pi/files/candidate.apk # APK to serve (identity auto-computed)
+sudo /opt/network-pi/round.sh start              # AP up, round serving, capture on
+     /opt/network-pi/round.sh status             # what is pointed / blocked / served
+sudo /opt/network-pi/undo.sh                     # exact inverse: full Pi restore
+```
+
+On the device: factory-reset it, join the Pi's SSID from Settings →
+Wi-Fi, open the Appstore, find the catalog app whose slot you are
+using, press Install — your APK is what installs. One rule from the
+store itself: its **update** path silently rejects a package that does
+not match its catalog entry, so to ship a new build over an old one,
+**uninstall the old first** (measured; see [docs/APP.md](docs/APP.md)).
 
 ## Other apps: root and installs
 
