@@ -34,10 +34,16 @@ Three things, each idempotent, so re-running after a partial failure is safe:
    verity-off bits that circulate for other FireTV devices are **inert
    here** — no consumer exists; we measured that.
 2. **`/odm/bin/su`** — mode `04755`, the `persist/` binary: a setuid root
-   shell, aarch64 static musl by deliberate choice (see *Why this binary*).
-3. **`/odm/etc/selinux/odm_sepolicy.cil`** (four lines: allow the adb shell
+   shell that ENFORCES the app's grant list (APP.md, *Enforcement*;
+   exempt: uid 0, the adb shell, and the app itself). Aarch64 static
+   musl by deliberate choice (see *Why this binary*).
+3. **`/odm/etc/selinux/odm_sepolicy.cil`** (thirteen lines: the original four —
+   allow the adb shell
    to execute a `shell_data_file`-labelled binary it gains uid 0 through,
-   and make the `shell`/`adbd` domains permissive), **plus removal of
+   and make the `shell`/`adbd` domains permissive) plus a `su_exec` file
+   type and a dedicated permissive `su` domain that app-domain execs
+   transition into (canonical text: `persist/odm_sepolicy.cil`),
+   **plus removal of**
    `/odm/etc/selinux/precompiled_sepolicy` and its
    `.plat_and_mapping.sha256` companion.**
 

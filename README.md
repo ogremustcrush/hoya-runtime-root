@@ -121,7 +121,13 @@ Magisk's manager, sized to this one device:
 - **Root requests.** Other (untrusted) apps ask `dev.ghostlock.runner` to
   run one command as root through `RootBrokerService`; the decision is a
   prompt on the device — Deny / Allow once / Always allow — remembered
-  per app. While root runs:
+  per app. That list is not a courtesy: `/odm/bin/su` reads the very
+  same store, so an app that skips the broker and execs su directly gets
+  root only if its Always grant says so (the adb shell, uid 0, and this
+  app itself are exempt by design). The app's **Root for other apps**
+  screen lists every stored decision and lets you allow, block, or
+  forget per app — changes take effect on that app's very next request.
+  While root runs:
 
   ```java
   Intent i = new Intent("dev.ghostlock.runner.ROOT")

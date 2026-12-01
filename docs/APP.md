@@ -96,10 +96,26 @@ any of those.
 a one-script root request from any app: `cmd`, plus a `ResultReceiver`
 under `reply`; the calling uid identifies the requester. First-time
 requests are decided on the device by `RootPromptActivity` — Deny / Allow
-once / Always allow; Always persists, once applies to exactly one
-request, no answer within 90 s is a deny. With no root running the broker
-answers RESULT_NO_ROOT and never starts a run itself: a run is one-shot
-per boot and may panic the kernel, so that call stays the user's.
+once / Always allow; Always and Deny persist (Deny auto-refuses without
+re-prompting), once applies to exactly one request, no answer within 90 s
+is a deny. With no root running the broker answers RESULT_NO_ROOT and
+never starts a run itself: a run is one-shot per boot and may panic the
+kernel, so that call stays the user's.
+
+**Enforcement.** The decision store (`shared_prefs/root_grants.xml`, key
+`g_<package>`) is not advisory — `/odm/bin/su` reads exactly it at exec
+time. An app that never touches the broker and execs the binary directly
+gets a root shell only with an `always` grant; unknown packages, denied
+packages, and unreadable stores are refused (exit 126, with an
+explanation). uid 0, the adb shell (2000), and this app are exempt: the
+first two are the documented admin path, the third must be able to write
+its own /odm files and answer other apps without recursing. The SELinux
+side grants every app domain the right to EXECUTE su but drops the exec
+into a dedicated permissive `su` domain — the kernel never grants root by
+domain, the binary decides. The app's **Root for other apps** screen is
+the editor for the same store: every requester listed with its current
+decision and Allow / Block / Forget controls; writes are synchronous
+(`commit()`), so a flip there is seen by the app's very next `su` exec.
 
 `dev.ghostlock.runner.INSTALL` (same service) or simply opening a
 downloaded `.apk` lands in `InstallRelayActivity`, which first shows what
