@@ -14,8 +14,11 @@
 ; line 6457 is (neverallow domain su_exec (file (execute execute_no_trans))),
 ; which forbids EVERY domain from ever executing a file labelled su_exec.
 ; So neither name is usable here, however we declare it: hence hoya_su and
-; hoya_su_exec. Renaming is not cosmetic - the write step's xlabel for
-; /odm/bin/su and this file change together (docs/PERSIST.md).
+; hoya_su_exec. Renaming is not cosmetic: /odm/bin/su carries this label as an
+; ext4 xattr, set by the image build (docs/PERSIST.md, "Building the image"), and
+; policy and label are one change. A mismatch is silent - the enforcer still runs
+; as setuid root, it just never leaves the caller's domain, so the grant list is
+; not consulted for the app path. Check with: ls -Z /odm/bin/su
 
 ; --- S3b: the adb path. shell/adbd permissive (getenforce still reports
 ; Enforcing; every other domain stays enforcing), and the shell may exec

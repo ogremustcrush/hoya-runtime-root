@@ -36,13 +36,14 @@ Three things, each idempotent, so re-running after a partial failure is safe:
 2. **`/odm/bin/su`** — mode `04755`, the `persist/` binary: a setuid root
    shell that ENFORCES the app's grant list (APP.md, *Enforcement*;
    exempt: uid 0, the adb shell, and the app itself). Aarch64 static
-   musl by deliberate choice (see *Why this binary*).
-3. **`/odm/etc/selinux/odm_sepolicy.cil`** (thirteen lines: the original four —
-   allow the adb shell
-   to execute a `shell_data_file`-labelled binary it gains uid 0 through,
-   and make the `shell`/`adbd` domains permissive) plus a `su_exec` file
-   type and a dedicated permissive `su` domain that app-domain execs
-   transition into (canonical text: `persist/odm_sepolicy.cil`),
+   musl by deliberate choice (see *Why this binary*). Its `security.selinux`
+   xattr is set in the image to `u:object_r:hoya_su_exec:s0`, the label that
+   item 3 transitions on; the two change together (see *Building the image*).
+3. **`/odm/etc/selinux/odm_sepolicy.cil`** — the S3b four (let the adb shell
+   execute a `shell_data_file`-labelled binary it gains uid 0 through, and make
+   the `shell`/`adbd` domains permissive) plus a `hoya_su_exec` file type and a
+   dedicated permissive `hoya_su` domain that app-domain execs transition into
+   (canonical text: `persist/odm_sepolicy.cil`),
    **plus removal of**
    `/odm/etc/selinux/precompiled_sepolicy` and its
    `.plat_and_mapping.sha256` companion.**
@@ -58,6 +59,42 @@ compiled-from-source policy is unchanged to within measurement noise.)
 Before the first write, the current `/odm` is copied to
 `/data/local/tmp/hoya-odm-backup.bin`, so rollback is always available even
 if the very first persist attempt is interrupted.
+
+## Building the image
+
+What the action writes is a filesystem image, built offline with `debugfs -w`
+against a copy of the partition: `rm` the old file, `write` the new one,
+`set_inode_field <path> mode 0104755` with uid and gid 0, and `ea_set <path>
+security.selinux -f <value-file>` to label `/odm/bin/su`
+`u:object_r:hoya_su_exec:s0`. Then `e2fsck -fn` must come back clean, and the
+SHA-256 is recorded next to the image.
+
+**The label and the CIL are one change, not two.** The policy transitions on the
+file's *label*, so a policy that names `hoya_su_exec` above a binary labelled
+anything else still runs the enforcer (setuid does not care) but performs no
+transition: the caller keeps its own domain and the grant list is never consulted
+for the app path. Nothing on the device reports that. Check it with `ls -Z
+/odm/bin/su` on the first boot after changing either half.
+
+**Compile the CIL before the image ships.** Init hands this file to the same
+`secilc` run as the platform and vendor policy, so one line that will not parse
+leaves the device with no policy at boot: no console, no adb, and no fastboot
+write to undo it, because the unit never reaches userspace. That is not
+hypothetical — an earlier version of this file declared `su` and `su_exec`, which
+the platform policy already declares, and the device boot-looped until the
+partition was rewritten. A current `secilc` (built from source; distribution
+packages are generally too old to parse Android policy) against the device's own
+extracted base is the gate:
+
+```bash
+secilc -c 28 -M true -o /dev/null plat_sepolicy.cil plat_pub_versioned.cil \
+    mapping/28.0.0.cil vendor_sepolicy.cil fireos_sepolicy.cil odm_sepolicy.cil
+```
+
+Non-platform CIL declares **nothing the platform already declares**, and uses CIL's
+own keywords (`typetransition`, not checkpolicy's `type_transition`). Owning your
+names is also how Amazon does it: this device's `fireos_sepolicy.cil` carries
+`hoya_ftv` and `hoya_daily_metrics_service`.
 
 ## Why `/odm` and why these writes work
 
