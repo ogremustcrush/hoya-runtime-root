@@ -72,6 +72,14 @@
 ; appdomain connectto neverallow surface is NOT yet mapped; gate before that build. Until
 ; then the app's "Get root" correctly falls back to the exploit, and root is served through
 ; adb/shell via the execute_no_trans line below.
+; AUDIT (pass 83, against the real extracted policy): the appdomain connectto surface is
+; CLEAR - all four connectto neverallow families in plat exclude appdomain (subjects are
+; coredomain-minus-adbd/init or domain-MINUS-appdomain; the other two are netd's and
+; tombstoned's own sockets), and plat itself SHIPS the same shape as precedent:
+; (allow appdomain logd/tombstoned/adbd (unix_stream_socket (connectto))). Design settled:
+; ABSTRACT socket (no inode -> no file_contexts change, no app-side sock_file write),
+; caller verified with SO_PEERCRED against the grant list. The S3n2 rules (init execute +
+; transition, appdomain connectto) still go through the real gate before the build.
 ; Path traversal and app file rules were REMOVED by pass 82: they served the (unexpressable)
 ; app-exec design. Measured facts they carried stay in findings pass 81/82: odm_file does NOT
 ; exist in this policy (count 0); /odm and /odm/bin are vendor_file. The daemon design will
