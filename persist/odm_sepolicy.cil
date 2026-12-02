@@ -3,6 +3,19 @@
 ; were removed by the Persist action (docs/PERSIST.md). Everything the
 ; device was measured to need is below; keep old lines unless the
 ; measurement that produced them changes.
+;
+; NAMES. Nothing here may DECLARE a name the base policy already declares.
+; init hands /odm/etc/selinux/odm_sepolicy.cil to the same secilc run as
+; plat_sepolicy.cil and the mapping/vendor files, so a re-declaration is a
+; hard compile error; init then has no policy, panics, and the unit
+; boot-loops with no console and no fastboot write to undo it. Measured on
+; the user's byte-exact PS75741/7082 OTA (findings.md pass 76 addenda 9 and
+; 11): plat declares `su` and `su_exec` at plat_sepolicy.cil:2669-2672, and
+; line 6457 is (neverallow domain su_exec (file (execute execute_no_trans))),
+; which forbids EVERY domain from ever executing a file labelled su_exec.
+; So neither name is usable here, however we declare it: hence hoya_su and
+; hoya_su_exec. Renaming is not cosmetic - the write step's xlabel for
+; /odm/bin/su and this file change together (docs/PERSIST.md).
 
 ; --- S3b: the adb path. shell/adbd permissive (getenforce still reports
 ; Enforcing; every other domain stays enforcing), and the shell may exec
@@ -12,20 +25,33 @@
 (typepermissive shell)
 (typepermissive adbd)
 
-; --- S3c + enforcer: /odm/bin/su (labelled su_exec by the write step) is
+; --- enforcer: /odm/bin/su (labelled hoya_su_exec by the write step) is
 ; executable by every app domain, and executing it transitions into a
-; dedicated "su" domain instead of running as root inside the caller's
-; domain. Making su permissive restricts nothing that is not already
+; dedicated "hoya_su" domain instead of running as root inside the caller's
+; domain. Making that domain permissive restricts nothing that is not already
 ; restricted: the binary (persist/su_persist.c) is the enforcement point,
-; granting root only to callers the Runner app's grant list (broker "Root
-; for other apps") allows. Apps themselves stay enforcing and unchanged.
-(type su)
-(type su_exec)
-(roletype object_r su)
-(roletype object_r su_exec)
-(typeattribute su domain)
-(typepermissive su)
-(type_transition appdomain su_exec : process su)
-(allow appdomain su_exec (file (execute execute_no_trans read open getattr map)))
-; path traversal to the binary: /odm/bin is an original (odm_file) directory
+; granting root only to callers the Runner app's grant list ("Root for other
+; apps") allows. Apps themselves stay enforcing and unchanged.
+(type hoya_su)
+(type hoya_su_exec)
+(roletype object_r hoya_su)
+(roletype object_r hoya_su_exec)
+(typeattribute hoya_su domain)
+(typepermissive hoya_su)
+; CIL's keyword is `typetransition` and it takes no colon; `type_transition` with a colon is
+; checkpolicy/TE syntax and does not parse here (secilc: Unknown keyword type_transition).
+(typetransition appdomain hoya_su_exec process hoya_su)
+; The transition is a permission on the CALLER, and the caller stays
+; enforcing, so this line is what makes the exec work at all: typepermissive
+; on hoya_su cannot cover a denial charged to appdomain. It was missing from
+; the first version of this file, which would have denied the transition even
+; after the name collision above was fixed.
+(allow appdomain hoya_su (process (transition)))
+; No execute_no_trans: the design transitions. Granting it would also be
+; pointless for su_exec-labelled files, where plat forbids it outright.
+(allow appdomain hoya_su_exec (file (execute read open getattr map)))
+; Path traversal to the binary. This is the ONE name below that we do not
+; declare and cannot see in plat_sepolicy.cil or mapping/28.0.0.cil, so it
+; can only come from the vendor side. Re-measure it on a booted unit before
+; any write: strings /sys/fs/selinux/policy | grep -c odm_file
 (allow appdomain odm_file (dir (search)))
