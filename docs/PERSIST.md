@@ -30,9 +30,13 @@ Three things, each idempotent, so re-running after a partial failure is safe:
    during the current one.)
    *This product's real bit table, from its own `/init.fosflags.sh`:*
    `0x1` ADB, `0x4` console, `0x8` ramdump, `0x10` verbosity, `0x20`
-   adb-auth-disable, `0x100` boot-dexopt. The `0x2` ADB-root and `0x80`
-   verity-off bits that circulate for other FireTV devices are **inert
-   here** — no consumer exists; we measured that.
+   adb-auth-disable, `0x100` boot-dexopt. The `0x2` ADB-root and `0x80` verity-off bits do
+   have real consumers in `/init`, but each one is ANDed with the same condition:
+   `amzn_is_root_allowed()` tests `fos_flags & 0x2`, and `amzn_is_dev_unlocked()` scans
+   `/proc/cmdline` for `androidboot.prod=0` or `androidboot.unlocked_kernel=true`
+   (`findings.md` pass 76 addendum 13). On a retail, locked unit neither string appears —
+   `prod=0` needs an efuse-set engineering part — so the bits do nothing *here*. Read them
+   from `/proc/idme/fos_flags`, not `getprop`: init never exports them.
 2. **`/odm/bin/su`** — mode `04755`, the `persist/` binary: a setuid root
    shell that ENFORCES the app's grant list (APP.md, *Enforcement*;
    exempt: uid 0, the adb shell, and the app itself). Aarch64 static
@@ -75,6 +79,12 @@ anything else still runs the enforcer (setuid does not care) but performs no
 transition: the caller keeps its own domain and the grant list is never consulted
 for the app path. Nothing on the device reports that. Check it with `ls -Z
 /odm/bin/su` on the first boot after changing either half.
+
+**Ship it under both names if the image may run on an unlocked or engineering unit.** Init
+loads either the normal set or the `rootable_` set, never both, and the ODM half of the second is
+`/odm/etc/selinux/rootable_odm_sepolicy.cil`. Carrying the file only as `odm_sepolicy.cil` means the
+su domain quietly does not exist on a unit that boots rootable — enforcer still setuid, no
+transition, grant list unread, nothing logged.
 
 **Compile the CIL before the image ships.** Init hands this file to the same
 `secilc` run as the platform and vendor policy, so one line that will not parse
