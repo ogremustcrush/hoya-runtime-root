@@ -4,11 +4,21 @@
 ; device was measured to need is below; keep old lines unless the
 ; measurement that produced them changes.
 ;
+; CHANNEL PROVEN (2026-12-02): /odm/etc/selinux/odm_sepolicy.cil is compiled by init on
+; every boot of this unit - the shipped 172-byte S3b fragment below (typepermissive shell/
+; adbd + two allows) has booted green many times. This file is a strict SUPERSET of that
+; fragment: replacing the shipped file with this one adds only the hoya_su block and the
+; shell execute line. Ship it under BOTH names (odm_sepolicy.cil AND rootable_odm_sepolicy.cil):
+; init selects one set exclusively by the rootable gate (pass 76 add. 13 - unreachable on
+; locked retail, but the file must exist if the gate is ever reached). Label = sepolicy_file,
+; measured from the shipped file's own xattr.
+;
 ; NAMES. Nothing here may DECLARE a name the base policy already declares.
 ; init hands /odm/etc/selinux/odm_sepolicy.cil to the same secilc run as
 ; plat_sepolicy.cil and the mapping/vendor files, so a re-declaration is a
-; hard compile error; init then has no policy, panics, and the unit
-; boot-loops with no console and no fastboot write to undo it. Measured on
+; hard compile error; init then has no policy, panics, and the unit boot-loops
+; with no console (an ADNL burn round is the way back - docs/BURN-RECOVERY.md, and
+; measured twice now). Measured on
 ; the user's byte-exact PS75741/7082 OTA (findings.md pass 76 addenda 9 and
 ; 11): plat declares `su` and `su_exec` at plat_sepolicy.cil:2669-2672, and
 ; line 6457 is (neverallow domain su_exec (file (execute execute_no_trans))),
@@ -28,33 +38,48 @@
 (typepermissive shell)
 (typepermissive adbd)
 
-; --- enforcer: /odm/bin/su (labelled hoya_su_exec by the write step) is
-; executable by every app domain, and executing it transitions into a
-; dedicated "hoya_su" domain instead of running as root inside the caller's
-; domain. Making that domain permissive restricts nothing that is not already
-; restricted: the binary (persist/su_persist.c) is the enforcement point,
-; granting root only to callers the Runner app's grant list ("Root for other
-; apps") allows. Apps themselves stay enforcing and unchanged.
+; --- hoya_su domain (the persistent-root future, see ARCHITECTURE below). Declared and
+; permissive NOW so the /odm/bin/su relabel (hoya_su_exec xattr) is meaningful and the
+; adb/shell path is intact; today NOTHING runs in this domain - the app-facing design is
+; settled below as an init-launched daemon (S3n2), whose rules come through the gate.
+; The binary (persist/su_persist.c) is the enforcement point: it grants root only to callers
+; the Runner app's grant list ("Root for other apps") allows.
 (type hoya_su)
 (type hoya_su_exec)
 (roletype object_r hoya_su)
 (roletype object_r hoya_su_exec)
-(typeattribute hoya_su domain)
+; MEMBERSHIP SYNTAX (measured the hard way, pass 82: the wrong form boot-looped the unit):
+; in this dialect `typeattribute` is a DECLARATION statement, and the checkpolicy-style
+; `(typeattribute hoya_su domain)` reads as a name-colliding declaration - real secilc:
+; "Bad typeattribute declaration". Membership is `typeattributeset`, and multiple
+; typeattributeset statements for one attribute MERGE across files - verified against this
+; device's own shipped files (plat and fireos each carry exactly one for `domain` and init
+; compiles them together). Reproduced offline only with an era-appropriate secilc (v2.8);
+; current master rejects even proven-good rules, its CIL dialect has moved on.
+(typeattributeset domain (hoya_su))
 (typepermissive hoya_su)
-; CIL's keyword is `typetransition` and it takes no colon; `type_transition` with a colon is
-; checkpolicy/TE syntax and does not parse here (secilc: Unknown keyword type_transition).
-(typetransition appdomain hoya_su_exec process hoya_su)
-; The transition is a permission on the CALLER, and the caller stays
-; enforcing, so this line is what makes the exec work at all: typepermissive
-; on hoya_su cannot cover a denial charged to appdomain. It was missing from
-; the first version of this file, which would have denied the transition even
-; after the name collision above was fixed.
-(allow appdomain hoya_su (process (transition)))
-; No execute_no_trans: the design transitions. Granting it would also be
-; pointless for su_exec-labelled files, where plat forbids it outright.
-(allow appdomain hoya_su_exec (file (execute read open getattr map)))
-; Path traversal to the binary. This is the ONE name below that we do not
-; declare and cannot see in plat_sepolicy.cil or mapping/28.0.0.cil, so it
-; can only come from the vendor side. Re-measure it on a booted unit before
-; any write: strings /sys/fs/selinux/policy | grep -c odm_file
-(allow appdomain odm_file (dir (search)))
+; ARCHITECTURE (pass 82, settled by the era-appropriate real gate against THIS policy): an
+; EXEC-TRANSITION root from an app is UNEXPRESSABLE in this policy. Two neverallow families
+; close every door - app.te:437 (fires at fireos_sepolicy.cil:2073): {appdomain -shell} may
+; not transition to {domain -appdomain -crash_dump}; domain.te:1225 (fires at fireos line
+; 3870): {domain -runas -webview_zygote -zygote} may not transition TO appdomain at all.
+; Together: apps never transition, period - membership tricks cannot fix it (both variants
+; were gate-tested and rejected). Every working "root for apps" design is therefore an
+; INIT-LAUNCHED ROOT DAEMON the app talks to (init is exempt from both families): su gains a
+; listen mode, hoya-daemon.rc carries the service + seclabel u:r:hoya_su:s0 (which will need
+; (allow init hoya_su_exec (file (execute execute_no_trans read open getattr map))) and
+; (allow init hoya_su (process (transition)))), and the app connects over a socket - the
+; appdomain connectto neverallow surface is NOT yet mapped; gate before that build. Until
+; then the app's "Get root" correctly falls back to the exploit, and root is served through
+; adb/shell via the execute_no_trans line below.
+; Path traversal and app file rules were REMOVED by pass 82: they served the (unexpressable)
+; app-exec design. Measured facts they carried stay in findings pass 81/82: odm_file does NOT
+; exist in this policy (count 0); /odm and /odm/bin are vendor_file. The daemon design will
+; add its own rules through the gate.
+; The adb path after the relabel. Shell has NO typetransition (it must stay in its own
+; domain - that is the measured shape of the working adb path), so it needs plain execute
+; on the new label. The shipped S3b lines make shell permissive, but one measured denial
+; against this domain behaved as if enforcing anyway, so this line is explicit, not implicit.
+; execute_no_trans is safe HERE: the plat neverallow binds the plat-owned name su_exec,
+; not hoya_su_exec (verified against the extracted policy).
+(allow shell hoya_su_exec (file (execute execute_no_trans read open getattr map)))
