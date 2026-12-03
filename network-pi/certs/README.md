@@ -15,7 +15,9 @@
   `hoya-jailbreak/data/2026-10-31-emudhra/`). The script reproduces the
   original leaf's CN, SANs, key usage and signer exactly, verifies the new
   pair against the committed intermediate, and rewrites the chain file in
-  place. `round.sh` needs no other setup.
+  place. setup.sh and every round call this automatically when the key is
+  absent or the leaf is within 30 days of expiry — they need only the `CA_KEY`
+  path in `netpi.env`; the manual command is here for wanting a fresh pair now.
 
 `dl-aaa-served-chain.pem` is copied verbatim from
 `hoya-jailbreak/data/2026-11-11-firmware/` (2.3 KB — included so the directory

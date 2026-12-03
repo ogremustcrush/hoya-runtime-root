@@ -184,6 +184,23 @@ systemctl enable ap-infra.service hostapd.service dnsmasq.service >/dev/null
 # round.service is INSTALLED but deliberately not enabled: the boot-round option
 # is `sudo systemctl enable round` (README). Do not enable it silently here.
 
+# ------------------------------------------------ 7. the served leaf pair (generated)
+# Not shipped in the repo (a private key does not belong in a public repo), and
+# only re-minting the PAIR can create it (certs/make-leaf.sh). Auto-does the
+# right thing here: mints when CA_KEY (netpi.env) points at the recovered
+# intermediate key; says what to do otherwise. A later `round.sh start` retries
+# by itself, so this note is never fatal.
+if [ ! -s "$HERE/certs/serve-leaf-key.pem" ] ||
+   ! openssl x509 -in "$HERE/certs/dl-aaa-served-chain.pem" -noout -checkend $((30 * 86400)) >/dev/null 2>&1; then
+  if [ -n "${CA_KEY:-}" ] && [ -e "${CA_KEY:-}" ]; then
+    sh "$HERE/certs/make-leaf.sh" "$CA_KEY" || { echo "certs/make-leaf.sh failed" >&2; exit 1; }
+  else
+    echo "-- the served leaf pair is not minted yet: point CA_KEY in netpi.env at"
+    echo "   the recovered intermediate key and re-run, or simply start a round -"
+    echo "   round.sh mints on its own (certs/README.md)."
+  fi
+fi
+
 # Start the access point now. ap-infra runs first (Before= in its unit), so
 # dnsmasq binds an interface that already has its address.
 systemctl restart ap-infra.service hostapd.service dnsmasq.service

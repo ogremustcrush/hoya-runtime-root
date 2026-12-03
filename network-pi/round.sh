@@ -81,9 +81,25 @@ NFT_TABLE=${NFT_TABLE:-pi-forward}
 # the cloudfront download host + *.cloudfront.net; see certs/ and the README).
 CHAIN="$HERE/certs/dl-aaa-served-chain.pem"
 KEY="$HERE/certs/serve-leaf-key.pem"
-# The key is deliberately not in the repo (private key - see certs/README.md),
-# and only certs/make-leaf.sh can produce a pair for the committed chain.
-[ -e "$KEY" ] || { echo "missing $KEY - run certs/make-leaf.sh once with the recovered intermediate key (see certs/README.md)" >&2; exit 1; }
+# The served leaf pair is generated on demand, not shipped: a private key does
+# not belong in a public repo, and a fresh key could never pair with the
+# committed certificate - only re-minting the pair works (certs/make-leaf.sh).
+# That tool needs the recovered intermediate CA key, which is likewise outside
+# the repo; its path is configured here (CA_KEY, netpi.env).
+mint_leaf_if_needed() {
+  need=
+  [ -s "$KEY" ] || need="missing"
+  if [ -z "$need" ] && ! openssl x509 -in "$CHAIN" -noout -checkend $((30 * 86400)) >/dev/null 2>&1; then
+    need="within 30 days of expiry"
+  fi
+  [ -z "$need" ] && return 0
+  if [ -z "${CA_KEY:-}" ] || [ ! -e "${CA_KEY:-}" ]; then
+    echo "the served leaf is $need; minting needs the recovered intermediate key - point CA_KEY in netpi.env at it (see certs/README.md)" >&2
+    return 1
+  fi
+  echo "-- the served leaf is $need: minting a fresh pair with certs/make-leaf.sh"
+  sh "$HERE/certs/make-leaf.sh" "$CA_KEY"
+}
 
 # ------------------------------------------------------------------ measured
 measure_me() {
@@ -186,6 +202,7 @@ case "${1:-status}" in
 esac
 
 # -------------------------------------------------------------------- start
+mint_leaf_if_needed || exit 1
 STAMP=$(date +%Y-%m-%dT%H%M)
 LOGDIR="$HERE/logs/$STAMP"
 mkdir -p "$LOGDIR" || exit 1
