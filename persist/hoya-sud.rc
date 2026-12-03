@@ -1,0 +1,18 @@
+# The root daemon for apps. /odm/bin/su cannot serve apps: the app
+# exec-transition is closed by three neverallow families (two in domain.te,
+# one in the MLS constraints) - the measured audit is in docs/PERSIST.md and
+# the policy itself in odm_sepolicy.cil, which carries the four rule families
+# the daemon needs instead. This daemon runs the SAME grant-list code in the
+# permissive hoya_su domain over the abstract socket @hoya-root. The explicit
+# service seclabel is a FORCED transition, which the treble families do not
+# bind. Started from post-fs-data (a built-in trigger) so it comes up even
+# when boot completion is delayed by other services.
+on post-fs-data
+    start hoya-sud
+
+service hoya-sud /odm/bin/hoya-sud --listen
+    class main
+    user root
+    group root
+    disabled
+    seclabel u:r:hoya_su:s0

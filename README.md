@@ -42,16 +42,25 @@ it. That transience is the safety property — a reboot always restores a
 stock device, bootloader and `dm-verity` untouched.
 
 **Persistent root is the intended steady state**, and it is a one-time
-step: on any one rooted boot, the app's **ADB at boot** toggle (the
-"Persist root" action) writes a setuid `su`, a small SELinux policy,
-and the boot flag into `/odm` — after that, every boot has root with no
-exploit run at all (`adb shell /odm/bin/su`, and anything the ODM
-policy grants). A fresh install therefore roots once; a persisted device
-never needs to run the exploit again. Those writes are boot-critical,
-which is why they sit behind one explicit switch rather than happening
-automatically — the app asks before writing, once, ever. Rollback is a
-raw image restore — see [docs/PERSIST.md](docs/PERSIST.md). What is and is not true about this
-device's bootloader, measured on one unit, is written up in
+step: on any one rooted boot, the app's **Persist root** action writes a
+setuid `su` and an ODM SELinux policy into `/odm` (optionally an ADB-at-boot
+flag too) — after that, every boot has root with no exploit run at all
+(`adb shell /odm/bin/su`, and anything the ODM policy grants). A full
+persistent image adds the piece that makes root usable **by apps**: the
+root daemon (`hoya-sud`), an init-launched service under that same policy
+which serves root over a private Unix socket — it exists because this
+build's kernel policy categorically forbids the app→`su` exec transition,
+for any app, signed by anyone. The Runner app prefers that socket, falls
+back to `su`, and falls back again to the runtime root: one question,
+whichever answer is present. A fresh install therefore roots once; a
+persisted device never needs to run the exploit again. Those writes are
+boot-critical, which is why they sit behind one explicit switch rather than
+happening automatically — the app asks before writing, once, ever.
+Rollback is a raw image restore — see [docs/PERSIST.md](docs/PERSIST.md),
+whose sibling [docs/BURN-RECOVERY.md](docs/BURN-RECOVERY.md) covers the
+other failure a boot-critical write can cause: recovering a unit that no
+longer boots, through the SoC's burn mode. What is and is not true about
+this device's bootloader, measured on one unit, is written up in
 [docs/UNLOCK.md](docs/UNLOCK.md).
 
 The main screen keeps one option where an option belongs: an **ADB
@@ -121,13 +130,18 @@ Magisk's manager, sized to this one device:
 - **Root requests.** Other (untrusted) apps ask `dev.ghostlock.runner` to
   run one command as root through `RootBrokerService`; the decision is a
   prompt on the device — Deny / Allow once / Always allow — remembered
-  per app. That list is not a courtesy: `/odm/bin/su` reads the very
-  same store, so an app that skips the broker and execs su directly gets
-  root only if its Always grant says so (the adb shell, uid 0, and this
-  app itself are exempt by design). The app's **Root for other apps**
-  screen lists every stored decision and lets you allow, block, or
-  forget per app — changes take effect on that app's very next request.
-  While root runs:
+  per app and enforced by the broker. The root channels apply one coarser
+  gate, identical on socket and `su`: uid 0 is allowed (the adb shell is
+  uid 0 on this device), any other caller is allowed only while a
+  root-owned file lists a signing certificate built into the binary (this
+  app's). Per-app decisions live in the broker, which is normally an
+  app's only route to root — the kernel closes app exec transitions, and
+  the socket's practical gatekeeper is this app; an app that connects to
+  the socket directly skips the prompt, a documented boundary
+  (docs/APP.md, *Enforcement*). The app's **Root for other apps** screen
+  lists every stored decision and lets you allow, block, or forget per
+  app; removing the certificate file revokes root for all apps at once
+  without touching the adb path. While root runs:
 
   ```java
   Intent i = new Intent("dev.ghostlock.runner.ROOT")
@@ -162,7 +176,7 @@ Magisk's manager, sized to this one device:
 | `exploit/src/` | Exploit sources for target `hoya-PS75741.7082N` |
 | `exploit/build.sh` | Cross-compile `ghostpw` with `zig cc` (aarch64-linux-musl) → `exploit/build/ghostpw` |
 | `app/` | "GhostLock Runner" APK, plain Java, no Gradle |
-| `persist/` | Persistent-root `su` source + `build.sh` (aarch64, static musl) |
+| `persist/` | The two root channels from one source (`su_persist.c`): the setuid `su` and the init-launched root daemon `hoya-sud` (abstract socket, same gate); `build.sh` builds both, `hoya-sud.rc` is the init service |
 | `docs/DEVICE.md` | Device facts, exploit recipe, tuning knobs, root mailbox |
 | `docs/APP.md` | App architecture, build and file layout |
 | `docs/PERSIST.md` | Persistent root: what the action writes, why it works, rollback |
@@ -198,7 +212,8 @@ No binaries are committed.
   If build-tools' bundled `d8` is broken, it downloads a stock `r8.jar`
   into `$HOME/.hoya-runner`.
 - `VERSION_CODE` / `VERSION_NAME` override the APK version (default
-  `2` / `0.2`). Bump `VERSION_CODE` for each LAT upload.
+  `12` / `0.12`, matching the build that ships). Bump `VERSION_CODE`
+  for each new build.
 
 ## Install
 
@@ -285,6 +300,20 @@ The `-f 0x01000000` flag (`FLAG_RECEIVER_INCLUDE_BACKGROUND`) is
 required. Without it the system drops the broadcast with "Background
 execution not allowed" and nothing runs. Only adb shell and root can
 deliver it.
+
+With the persistent image installed, the same receiver can also run a
+read-only root check — no UI, no exploit, works over a plain adb shell:
+
+```sh
+adb shell am broadcast -n dev.ghostlock.runner/.RunReceiver \
+    -a dev.ghostlock.runner.RUN --ez probe true -f 0x01000000
+adb logcat -d -s GhostSvc | grep root-probe   # uid=0 ... context=u:r:hoya_su:s0
+```
+
+The result is the `root-probe:` log line naming which channel answered
+(the root daemon, `/odm/bin/su`, or the running exploit's root); it asks
+the same `rootExec` path the app itself uses, so it proves what an app
+would actually get.
 
 ## Success rate
 

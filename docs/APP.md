@@ -102,20 +102,30 @@ is a deny. With no root running the broker answers RESULT_NO_ROOT and
 never starts a run itself: a run is one-shot per boot and may panic the
 kernel, so that call stays the user's.
 
-**Enforcement.** The decision store (`shared_prefs/root_grants.xml`, key
-`g_<package>`) is not advisory — `/odm/bin/su` reads exactly it at exec
-time. An app that never touches the broker and execs the binary directly
-gets a root shell only with an `always` grant; unknown packages, denied
-packages, and unreadable stores are refused (exit 126, with an
-explanation). uid 0, the adb shell (2000), and this app are exempt: the
-first two are the documented admin path, the third must be able to write
-its own /odm files and answer other apps without recursing. The SELinux
-side grants every app domain the right to EXECUTE su but drops the exec
-into a dedicated permissive `su` domain — the kernel never grants root by
-domain, the binary decides. The app's **Root for other apps** screen is
-the editor for the same store: every requester listed with its current
-decision and Allow / Block / Forget controls; writes are synchronous
-(`commit()`), so a flip there is seen by the app's very next `su` exec.
+**Enforcement.** Two layers, and they are different in kind. The
+per-app decision store (`shared_prefs/root_grants.xml`, key `g_<package>`)
+is enforced by `RootBrokerService` itself: a request from another app is
+prompted (Deny / Allow once / Always allow) and answered or refused in
+the broker. The root channels do not consult that store: both the daemon
+socket and `/odm/bin/su` apply one coarser gate — uid 0 is allowed (and
+the adb shell is uid 0 on this device), any other caller is allowed only
+if the root-owned file `/data/local/tmp/hoya-su-allow` lists a signing
+certificate compiled into the binary (currently: this app's). That file
+is therefore a delegation switch, not a per-app list: present with a
+listed certificate, app-domain root is on for any caller that reaches a
+channel; removed by root or the adb shell, every app and direct socket
+caller loses root while the adb-shell path stays open by its uid-0
+exemption. The two channels are otherwise identical, and the kernel is
+the third layer: app domains cannot reach `/odm/bin/su` at all (three
+neverallow families close the exec transition — docs/PERSIST.md), so an
+app's only root path is the daemon socket, and the only way to that
+socket is normally the broker. The **Root for other apps** screen edits
+the per-app store; it does not touch the switch file. A third-party app
+that connects to `@hoya-root` directly is governed by the switch only —
+skipping the broker skips the prompt, a deliberate, documented boundary
+of a one-user lab device (a per-app native check would need
+uid→package resolution in the daemon; it trusts only what the kernel
+asserts).
 
 `dev.ghostlock.runner.INSTALL` (same service) or simply opening a
 downloaded `.apk` lands in `InstallRelayActivity`, which first shows what

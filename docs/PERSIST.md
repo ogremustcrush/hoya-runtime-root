@@ -21,7 +21,8 @@ adb. `getenforce` still says `Enforcing`.
 
 ## What the action writes
 
-Three things, each idempotent, so re-running after a partial failure is safe:
+Four things, each idempotent, so re-running after a partial failure is safe
+(item 4 ships with the full image; the in-app action writes 1–3):
 
 1. **`idme fos_flags |= 0x1`** — the device's own "ADB" flag. adbd then
    listens on TCP 5555 from every boot with whatever key is in
@@ -38,19 +39,29 @@ Three things, each idempotent, so re-running after a partial failure is safe:
    `prod=0` needs an efuse-set engineering part — so the bits do nothing *here*. Read them
    from `/proc/idme/fos_flags`, not `getprop`: init never exports them.
 2. **`/odm/bin/su`** — mode `04755`, the `persist/` binary: a setuid root
-   shell that ENFORCES the app's grant list (APP.md, *Enforcement*;
-   exempt: uid 0, the adb shell, and the app itself). Aarch64 static
+   shell for the exec path, gated as APP.md's *Enforcement* describes
+   (uid 0 — which on this unit is the adb shell — is exempt; every other
+   caller needs the delegation certificate file). Aarch64 static
    musl by deliberate choice (see *Why this binary*). Its `security.selinux`
    xattr is set in the image to `u:object_r:hoya_su_exec:s0`, the label that
    item 3 transitions on; the two change together (see *Building the image*).
 3. **`/odm/etc/selinux/odm_sepolicy.cil`** — the S3b four (let the adb shell
    execute a `shell_data_file`-labelled binary it gains uid 0 through, and make
    the `shell`/`adbd` domains permissive) plus a `hoya_su_exec` file type and a
-   dedicated permissive `hoya_su` domain that app-domain execs transition into
-   (canonical text: `persist/odm_sepolicy.cil`),
+   dedicated permissive `hoya_su` domain. That domain is where the root daemon
+   runs (see *The root daemon*) — app domains cannot exec into it or anything
+   else; the platform policy closes app exec transitions categorically, which
+   is exactly why the daemon exists (canonical text: `persist/odm_sepolicy.cil`),
    **plus removal of**
    `/odm/etc/selinux/precompiled_sepolicy` and its
    `.plat_and_mapping.sha256` companion.**
+4. **`/odm/bin/hoya-sud` + `/odm/etc/init/hoya-sud.rc`** — the root daemon
+   (`0100755`, labelled `hoya_su_exec` like `su`) and its init service
+   (`0100644`, `vendor_configs_file`, explicit `seclabel u:r:hoya_su:s0`).
+   This is what makes root reachable **from apps**. The in-app **Persist
+   root** action predates the daemon and stages items 1–3 only; the full
+   persistent image (the one this project ships) includes the daemon. A
+   device with only items 1–3 has the adb root path but not app root.
 
 The removal is not optional bookkeeping — it is the load-bearing half. Init
 compares a stored hash of the *platform* policy against the precompiled ODM
@@ -76,15 +87,18 @@ SHA-256 is recorded next to the image.
 **The label and the CIL are one change, not two.** The policy transitions on the
 file's *label*, so a policy that names `hoya_su_exec` above a binary labelled
 anything else still runs the enforcer (setuid does not care) but performs no
-transition: the caller keeps its own domain and the grant list is never consulted
-for the app path. Nothing on the device reports that. Check it with `ls -Z
-/odm/bin/su` on the first boot after changing either half.
+transition: the caller keeps its own domain and the root path is silently dead. Nothing on the device reports that. Check it with `ls -Z
+/odm/bin/su` on the first boot after changing either half. The same debugfs
+steps place the daemon: `bin/hoya-sud` written at `0100755` and labelled
+`hoya_su_exec` like `su`, `etc/init/hoya-sud.rc` at `0100644` labelled
+`vendor_configs_file` (the label the device's own `/odm` init scripts carry —
+match each new file to its proven neighbour, never guess).
 
 **Ship it under both names if the image may run on an unlocked or engineering unit.** Init
 loads either the normal set or the `rootable_` set, never both, and the ODM half of the second is
 `/odm/etc/selinux/rootable_odm_sepolicy.cil`. Carrying the file only as `odm_sepolicy.cil` means the
 su domain quietly does not exist on a unit that boots rootable — enforcer still setuid, no
-transition, grant list unread, nothing logged.
+transition, daemon never started, nothing logged.
 
 **Compile the CIL before the image ships.** Init hands this file to the same
 `secilc` run as the platform and vendor policy, so one line that will not parse
@@ -105,6 +119,60 @@ Non-platform CIL declares **nothing the platform already declares**, and uses CI
 own keywords (`typetransition`, not checkpolicy's `type_transition`). Owning your
 names is also how Amazon does it: this device's `fireos_sepolicy.cil` carries
 `hoya_ftv` and `hoya_daily_metrics_service`.
+
+## The root daemon (`hoya-sud`)
+
+**Why it exists:** an app on this build cannot become root by exec'ing a
+labelled binary — the `shell` domain is typebound (`app.te:437`) and
+`untrusted_app` is neverallow'd off several `*_exec` families
+(`domain.te:1225`); three neverallow families total close the app →
+`/odm/bin/su` transition, for every app, signed by anyone. That verdict
+was measured against this device's own extracted policy, and it is the
+whole reason root-for-apps is a socket service instead of a file. The
+only domain escape the platform itself blesses is the labelled-service
+pattern: init starts a service whose `seclabel` names a domain, and an
+explicit `seclabel` is a FORCED transition the treble families do not
+bind. So init launches `hoya-sud --listen` in the permissive `hoya_su`
+domain (`persist/hoya-sud.rc`), from `on post-fs-data` — a built-in
+trigger, because a service with only a `class main` start sits disabled
+when other services defer boot completion.
+
+**Contract:** abstract unix socket `@hoya-root`, one request per
+connection: the command script on the stream, output on the same socket,
+close is the delimiter (a refusal's only status is the close; exec mode's
+exit 126 has no channel here). Serial by design (backlog 8), 10 s read
+timeout, 30 s alarm that SIGKILLs the child's whole **process group** —
+measured: killing only the shell left a `sleep` grandchild holding the
+pipe open for the full alarm window. `hoya-sud --probe id` is the
+built-in client; the Runner app speaks the same protocol through
+`LocalSocket`, and a root command from the adb shell is
+`echo 'cmd' | /odm/bin/su`, unchanged.
+
+**Policy it needs:** the domain touches framework services (the point of
+root here — `settings`, `svc`, `dumpsys`, `pm`), and a fresh domain doing
+that needs four rule families, each an independent check:
+servicemanager caller-identity reads, the treble escape
+(`binder_in_vendor_violators`; `domain.te:640`/`:673` otherwise forbid
+vendor domains from `service:find` and servicemanager binder outright),
+`fd:use`, and `fifo_file:write` **in each named service's type** against
+ours. And because app callers carry per-app MCS categories, the daemon
+must be `mlstrustedsubject` — the same treatment every AOSP app-facing
+daemon (logd, tombstoned, adbd) has. RULE, measured the hard way: audit
+such a socket against NEVERALLOWS *and* MLSCONSTRAINTS *and* the service
+side; each can deny alone.
+
+**Gate:** uid 0 exempt, every other caller allowed iff
+`/data/local/tmp/hoya-su-allow` lists a certificate compiled into the
+binary (APP.md, *Enforcement*). The file is thus the app-root kill
+switch — removing it as root closes every app path while the adb-shell
+path (uid 0 on this unit) stays open.
+
+**Verified as shipped:** the daemon domain appears in `id` output through
+the app path (`context=u:r:hoya_su:s0`), the admin battery (services,
+dumps, settings, pm) runs green through it, and the watchdog fired on
+device. Like the CIL, its two half-changes (binary + `.rc`, policy) must
+ship together, under both names if the image may run on an unlocked or
+engineering unit (`rootable_odm_sepolicy.cil`).
 
 ## Why `/odm` and why these writes work
 
@@ -157,6 +225,12 @@ command from stdin, get its output (`echo 'id' | /odm/bin/su`). A tty
 session is available via the network shell on port 4444 from an exploit
 root, or interactively through `adb shell /odm/bin/su` when the D-pad
 doesn't reach a keyboard.
+
+The daemon is the same source and the same recipe: `persist/build.sh`
+compiles the one file twice, the second binary linked with
+`-DSUD_LISTEN_DEFAULT` so `hoya-sud` listens by name and `su` execs by
+name (`--listen`/`--exec` force either, for testing both personas from
+either file).
 
 ## Firmware scope
 
