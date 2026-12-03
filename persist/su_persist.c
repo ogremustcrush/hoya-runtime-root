@@ -93,9 +93,7 @@ static const char *const allowed_spki_b64[] = {
     "vyPualbMfnuPC4pYzDCsBUWksP0yL4O4tgaNYiwnMU4=",  /* released (public repo) build */
     "G418JHchFFwSh+MjyRZhCoIbJXwlr8zuBwYqPSVltlM=",  /* released + persist root (s1) */
     "oB76gTul30w2XkxIC0zWD93nS5w4X3s4Hs4bhYZ3q1o=",  /* + wake lock (s2) */
-    "ki74150bPwDh7nMSTK1k1896144kMk4kMk4kMk4kMk4=",  /* placeholder: update with the s3 signer */
-    "ki74150bPwDh7nMSTK1k1896144kMk4kMk4kMk4kMk5=",  /* placeholder: update with the s3b signer */
-    "ki74150bPwDh7nMSTK1k1896144kMk4kMk4kMk4kMk6=",  /* placeholder: update with the s3e signer */
+    "iXS8O7wnpkDCmJpUvHy9ZBXuirNSkfub58yX4bqp2EM=",  /* local runner.jks signer (s3 line onward); SPKI measured 2026-12-03 with openssl on the signed APK */
 };
 #define NALLOWED (sizeof(allowed_spki_b64) / sizeof(allowed_spki_b64[0]))
 

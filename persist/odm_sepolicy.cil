@@ -133,6 +133,16 @@
 ; The four plat families audited pass 83 remain irrelevant to us - verified: none binds
 ; appdomain connectto.
 (typeattributeset socket_between_core_and_vendor_violators (hoya_su))
+; AND THE SECOND, INDEPENDENT CHECK THE GATE THEN EXPOSED (device-measured, pass 84: an
+; app's connectto was DENIED despite this allow being present, avc permissive=0): the MLS
+; constraint on connectto in plat (grep mlsconstrain, the unix_stream_socket line) requires
+; eq l1 l2 OR SOURCE mlstrustedsubject OR TARGET mlstrustedsubject. Apps carry per-app
+; categories (measured scontext s0:c196,c256,c512,c768), so level equality is impossible;
+; the escape AOSP itself uses for every app-facing daemon (logd, tombstoned, gatekeeperd,
+; adbd, hwservicemanager are all members - measured from this device's own file) is the
+; target being mlstrustedsubject. Same line here, same reason. LESSON: connectto is checked
+; against NEVERALLOWS *and* MLSCONSTRAINTS - an audit must expand both.
+(typeattributeset mlstrustedsubject (hoya_su))
 (allow shell hoya_su (unix_stream_socket (connectto)))
 (allow adbd hoya_su (unix_stream_socket (connectto)))
 (allow appdomain hoya_su (unix_stream_socket (connectto)))

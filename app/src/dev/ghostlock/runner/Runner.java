@@ -145,19 +145,83 @@ final class Runner {
     }
 
     /**
-     * Runs one script on whichever root exists: the daemon this boot's run
-     * left, else the persistent-root su if the ODM policy grants it to
-     * this domain. One place asks, everywhere answers.
+     * The S3n2 root daemon (/odm/bin/hoya-sud --listen) over the ABSTRACT
+     * socket @hoya-root — the app-reachable root channel on this product,
+     * where app exec-transition is closed by two neverallow families (see
+     * persist/odm_sepolicy.cil). The protocol is deliberately identical to
+     * piping a script into su: write the script, half-close the write side,
+     * read until EOF. WHO may be root is decided by the daemon itself
+     * (SO_PEERCRED against the same allow list su reads); the connect
+     * succeeding only means the kernel policy lets this domain reach that
+     * socket. Cached per process, like suRoot.
+     */
+    private static volatile Boolean sudRoot;
+
+    static boolean sudRootAvailable() {
+        Boolean cached = sudRoot;
+        if (cached != null) {
+            return cached;
+        }
+        boolean ok = false;
+        try {
+            ok = sudExec("id", 5_000).indexOf("uid=0") >= 0;
+        } catch (Exception e) {
+            // One line of measured why, not a swallowed guess: EACCES = the
+            // kernel MAC refused connectto; ENOENT = no daemon listening.
+            android.util.Log.i("GhostSvc", "sud probe: " + e);
+        }
+        sudRoot = ok;
+        return ok;
+    }
+
+    static String sudExec(String script, long timeoutMs) throws IOException {
+        android.net.LocalSocket s = new android.net.LocalSocket();
+        try {
+            s.connect(new android.net.LocalSocketAddress("hoya-root",
+                    android.net.LocalSocketAddress.Namespace.ABSTRACT));
+            s.getOutputStream().write((script + "\n").getBytes("UTF-8"));
+            s.shutdownOutput();
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            long deadline = System.currentTimeMillis() + Math.max(1_000L, timeoutMs);
+            int n;
+            while (System.currentTimeMillis() < deadline
+                    && (n = s.getInputStream().read(b)) > 0) {
+                buf.write(b, 0, n);
+                if (buf.size() > 262144) {
+                    break;
+                }
+            }
+            return new String(buf.toByteArray(), "UTF-8");
+        } finally {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    /**
+     * Runs one script on whichever root exists, cheapest and most
+     * deterministic first: the root daemon over @hoya-root; else the
+     * exploit daemon this boot's run left (older images without S3n2);
+     * else the persistent-root su if the ODM policy grants EXEC to this
+     * domain (the adb shell today — apps are neverallow'd out of it).
+     * One place asks, everywhere answers.
      */
     static String rootExec(Context ctx, String script, long timeoutMs) throws Exception {
+        if (sudRootAvailable()) {
+            return sudExec(script, timeoutMs);
+        }
         if (channelAnswersAsRoot(ctx, 3_000)) {
             return rootCmd(ctx, script, timeoutMs);
         }
         if (suRootAvailable()) {
             return suExec(script);
         }
-        throw new IOException("no root channel: no daemon answer, and the ODM"
-                + " policy does not let this app use /odm/bin/su");
+        throw new IOException("no root channel: no answer from the root daemon"
+                + " (@hoya-root), no exploit-daemon channel, and the ODM policy"
+                + " does not let this app exec /odm/bin/su");
     }
 
     /** Up to 256 KiB of a child's merged output, stopping at EOF or 15 s. */

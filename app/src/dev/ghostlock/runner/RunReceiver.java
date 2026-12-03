@@ -4,7 +4,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Headless trigger: am broadcast -a dev.ghostlock.runner.RUN */
+/** Headless trigger: am broadcast -a dev.ghostlock.runner.RUN (extra "probe"
+ *  runs the root-channel check instead of an exploit run — see startRootProbe). */
 public final class RunReceiver extends BroadcastReceiver {
 
     /**
@@ -15,8 +16,10 @@ public final class RunReceiver extends BroadcastReceiver {
      */
     @Override
     public void onReceive(Context context, Intent intent) {
+        boolean probe = intent != null && intent.hasExtra("probe");
         Intent i = new Intent(context, ExploitService.class)
-                .setAction(ExploitService.ACTION_RUN);
+                .setAction(probe ? ExploitService.ACTION_ROOT_PROBE
+                                 : ExploitService.ACTION_RUN);
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             context.startForegroundService(i);
         } else {
