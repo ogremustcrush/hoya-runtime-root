@@ -78,8 +78,10 @@
 ; tombstoned's own sockets), and plat itself SHIPS the same shape as precedent:
 ; (allow appdomain logd/tombstoned/adbd (unix_stream_socket (connectto))). Design settled:
 ; ABSTRACT socket (no inode -> no file_contexts change, no app-side sock_file write),
-; caller verified with SO_PEERCRED against the grant list. The S3n2 rules (init execute +
-; transition, appdomain connectto) still go through the real gate before the build.
+; caller verified with SO_PEERCRED against the grant list. (CORRECTION, S3n2 gate: this
+; audit checked only the four PLAT families and declared CLEAR - a FIFTH, in fireos, did
+; bind appdomain and shell connectto. See the Clients block at the bottom for the rule,
+; why it is treble's, and the escape it ships with.)
 ; Path traversal and app file rules were REMOVED by pass 82: they served the (unexpressable)
 ; app-exec design. Measured facts they carried stay in findings pass 81/82: odm_file does NOT
 ; exist in this policy (count 0); /odm and /odm/bin are vendor_file. The daemon design will
@@ -91,3 +93,46 @@
 ; execute_no_trans is safe HERE: the plat neverallow binds the plat-owned name su_exec,
 ; not hoya_su_exec (verified against the extracted policy).
 (allow shell hoya_su_exec (file (execute execute_no_trans read open getattr map)))
+
+; --- S3n2 (this build): the root daemon for apps, live. init execs
+; /odm/bin/hoya-sud with an explicit context (service seclabel u:r:hoya_su:s0 in
+; /etc/init/hoya-sud.rc) - a FORCED transition, which is exactly why this compiles while
+; the exec-transition design did not: the two neverallow families above bind domain
+; transitions the kernel chooses automatically; an explicit seclabel from init is not one
+; of them. No entry_type expression: this policy has no entry_type attribute (measured,
+; real-set grep: 0), and the kernel's forced-transition path checks the file `entrypoint`
+; permission, expressed below. hoya_su stays permissive above - nothing in this block can
+; boot-loop the unit; the rules exist so the audit log stays clean and so turning
+; permissive off is a decision rather than a rescue.
+(allow init hoya_su_exec (file (execute execute_no_trans open read getattr map)))
+(allow init hoya_su (process (transition sigkill sigstop)))
+(allow hoya_su hoya_su_exec (file (entrypoint execute execute_no_trans open read getattr map)))
+(allow hoya_su self (unix_stream_socket (create bind listen accept read write getattr setattr getopt setopt shutdown connectto)))
+; What the daemon and its root shell touch: the kernel log and the static shell it execs
+; (the child stays in this domain - no transition). NOT the grant file: reading
+; /data/local/tmp would need (allow hoya_su shell_data_file file open), and that fires a
+; REAL neverallows the gate caught (fireos:3895 from domain.te:1277 and fireos:3604 from
+; domain.te:848; no subject set containing a plain new domain may open shell_data_file,
+; and adding hoya_su to no attribute excludes it). The read
+; works because hoya_su is permissive; if permissive is ever turned OFF, the grant file
+; must first move to a file type of our own (declared fresh here, labelled by xattr on a
+; pre-created file - and the gate decides whether appdomain may write such a type).
+(allow hoya_su kmsg_device (chr_file (write open)))
+(allow hoya_su system_file (file (execute execute_no_trans read open getattr map)))
+; Clients. The socket is ABSTRACT, so the only check is connectto against the socket's
+; label (= the daemon's domain). shell/adbd are already permissive above - their lines are
+; honesty for the audit log, not necessity. appdomain is the one rule that actually serves
+; apps. THE FACT THE GATE TAUGHT (pass 83's audit read subjects only and MISSED this):
+; a FIFTH connectto neverallow lives in fireos (fireos:3437 from domain.te:719), and it
+; is the treble rule - subject and(coredomain -adbd -init) [shell and apps ARE coredomain
+; on this product], target and(domain -coredomain -socket_between_core_and_vendor_violators)
+; = vendor domains. hoya_su is not coredomain, so it IS the "vendor" side: core->vendor
+; connectto was forbidden for it until the line below, which is that rule's OWN escape
+; hatch (the attribute exists solely to be excepted; it is declared in plat with zero
+; members, nothing expands it, and pass 82 proved typeattributeset MERGES across files).
+; The four plat families audited pass 83 remain irrelevant to us - verified: none binds
+; appdomain connectto.
+(typeattributeset socket_between_core_and_vendor_violators (hoya_su))
+(allow shell hoya_su (unix_stream_socket (connectto)))
+(allow adbd hoya_su (unix_stream_socket (connectto)))
+(allow appdomain hoya_su (unix_stream_socket (connectto)))
