@@ -81,11 +81,14 @@ NFT_TABLE=${NFT_TABLE:-pi-forward}
 # the cloudfront download host + *.cloudfront.net; see certs/ and the README).
 CHAIN="$HERE/certs/dl-aaa-served-chain.pem"
 KEY="$HERE/certs/serve-leaf-key.pem"
-# The served leaf pair is generated on demand, not shipped: a private key does
-# not belong in a public repo, and a fresh key could never pair with the
-# committed certificate - only re-minting the pair works (certs/make-leaf.sh).
-# That tool needs the recovered intermediate CA key, which is likewise outside
-# the repo; its path is configured here (CA_KEY, netpi.env).
+# The leaf pair this round serves is generated on demand: the LEAF's private
+# key is not shipped (a genuinely random private key does not belong in a
+# public repo), and a fresh key could never pair with the committed
+# certificate - only re-minting the pair works (certs/make-leaf.sh, which
+# defaults to the shipped emudhra-g3b-key.pem: the intermediate's private
+# value is literally 156, public knowledge by derivation - see certs/README.md).
+# CA_KEY in netpi.env overrides that path only if you keep your own copy.
+CAKEY=${CA_KEY:-$HERE/certs/emudhra-g3b-key.pem}
 mint_leaf_if_needed() {
   need=
   [ -s "$KEY" ] || need="missing"
@@ -93,12 +96,12 @@ mint_leaf_if_needed() {
     need="within 30 days of expiry"
   fi
   [ -z "$need" ] && return 0
-  if [ -z "${CA_KEY:-}" ] || [ ! -e "${CA_KEY:-}" ]; then
-    echo "the served leaf is $need; minting needs the recovered intermediate key - point CA_KEY in netpi.env at it (see certs/README.md)" >&2
+  if [ ! -e "$CAKEY" ]; then
+    echo "the served leaf is $need, and certs/emudhra-g3b-key.pem is not where it ships (CA_KEY in netpi.env can point elsewhere)" >&2
     return 1
   fi
   echo "-- the served leaf is $need: minting a fresh pair with certs/make-leaf.sh"
-  sh "$HERE/certs/make-leaf.sh" "$CA_KEY"
+  sh "$HERE/certs/make-leaf.sh" "$CAKEY"
 }
 
 # ------------------------------------------------------------------ measured

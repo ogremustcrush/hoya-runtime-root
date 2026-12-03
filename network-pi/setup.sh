@@ -185,20 +185,14 @@ systemctl enable ap-infra.service hostapd.service dnsmasq.service >/dev/null
 # is `sudo systemctl enable round` (README). Do not enable it silently here.
 
 # ------------------------------------------------ 7. the served leaf pair (generated)
-# Not shipped in the repo (a private key does not belong in a public repo), and
-# only re-minting the PAIR can create it (certs/make-leaf.sh). Auto-does the
-# right thing here: mints when CA_KEY (netpi.env) points at the recovered
-# intermediate key; says what to do otherwise. A later `round.sh start` retries
-# by itself, so this note is never fatal.
+# The LEAF's private key is not in the repo (only re-minting the PAIR creates
+# it - certs/make-leaf.sh), so a fresh clone must mint once. It just works:
+# the CA key the mint signs with ships here, because its private value is
+# literally 156 and therefore public knowledge (certs/README.md).
 if [ ! -s "$HERE/certs/serve-leaf-key.pem" ] ||
    ! openssl x509 -in "$HERE/certs/dl-aaa-served-chain.pem" -noout -checkend $((30 * 86400)) >/dev/null 2>&1; then
-  if [ -n "${CA_KEY:-}" ] && [ -e "${CA_KEY:-}" ]; then
-    sh "$HERE/certs/make-leaf.sh" "$CA_KEY" || { echo "certs/make-leaf.sh failed" >&2; exit 1; }
-  else
-    echo "-- the served leaf pair is not minted yet: point CA_KEY in netpi.env at"
-    echo "   the recovered intermediate key and re-run, or simply start a round -"
-    echo "   round.sh mints on its own (certs/README.md)."
-  fi
+  sh "$HERE/certs/make-leaf.sh" "${CA_KEY:-$HERE/certs/emudhra-g3b-key.pem}" \
+    || { echo "certs/make-leaf.sh failed" >&2; exit 1; }
 fi
 
 # Start the access point now. ap-infra runs first (Before= in its unit), so

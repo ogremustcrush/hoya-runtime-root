@@ -6,18 +6,27 @@
   **AAA cross-signed** `EM DV TLS CA - G3B`. Served to the store client because
   its platform trust store holds `AAA Certificate Services` and no eMudhra root
   (hoya-jailbreak README, twenty-eighth pass).
-- `serve-leaf-key.pem` — that leaf's private key. **NOT committed** (a private
-  key, even a lab one, does not belong in a public repo), and a fresh key
-  cannot be paired into the committed certificate — the certificate embeds its
-  key pair's public half. So `make-leaf.sh` re-mints BOTH: run
-  `./make-leaf.sh /path/to/emudhra-intermediate-key.pem` once (that recovered
-  CA private key is likewise not in the repo; upstream it lives in
-  `hoya-jailbreak/data/2026-10-31-emudhra/`). The script reproduces the
-  original leaf's CN, SANs, key usage and signer exactly, verifies the new
-  pair against the committed intermediate, and rewrites the chain file in
-  place. setup.sh and every round call this automatically when the key is
-  absent or the leaf is within 30 days of expiry — they need only the `CA_KEY`
-  path in `netpi.env`; the manual command is here for wanting a fresh pair now.
+- `serve-leaf-key.pem` — that leaf's private key. **NOT committed**: it is a
+  genuinely random key we minted, and a private key of that kind does not
+  belong in a public repo. It also cannot be bolted onto the committed
+  certificate after the fact — the certificate embeds its key pair's public
+  half — so the pair is restored by re-minting: `make-leaf.sh` produces a new
+  leaf + key reproducing the original's CN, SANs, key usage and signer exactly,
+  verifies them against the committed intermediate before replacing anything,
+  and rewrites the chain file in place. setup.sh and every round call it
+  automatically when the key is absent or the leaf is within 30 days of
+  expiry; no configuration needed. The manual command (`./make-leaf.sh`) is
+  here for wanting a fresh pair now.
+- `emudhra-g3b-key.pem` — the private key of `EM DV TLS CA - G3B` (the
+  intermediate that signs the leaf), which `make-leaf.sh` signs with. **This
+  private key IS committed**, and that is not a contradiction: its private
+  value is literally 156 — measured, `openssl ec -in emudhra-g3b-key.pem
+  -text` shows `priv … 00:9c` on a P-384 curve — so anyone can derive it from
+  the public certificate by scalar search. It carries no secrecy whatsoever:
+  the whole point of this channel is that *anyone* can mint a leaf under this
+  intermediate and have it path-build to the AAA root the device already
+  trusts. Committed as the exhibit it is; no security anywhere depends on it.
+  `CA_KEY` in `netpi.env` overrides its path only if you keep your own copy.
 
 `dl-aaa-served-chain.pem` is copied verbatim from
 `hoya-jailbreak/data/2026-11-11-firmware/` (2.3 KB — included so the directory

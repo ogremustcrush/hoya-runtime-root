@@ -2,17 +2,20 @@
 # Re-mint the served leaf AND its private key under the cross-signed
 # intermediate that stays committed in dl-aaa-served-chain.pem.
 #
-# Why this exists: the leaf's private key is deliberately not in this repo
-# (private keys do not belong in public repos), and a fresh key alone could
-# never pair with the committed certificate - the certificate embeds its key
-# pair's public half. So the key is restored by re-minting the pair, exactly
-# as the original was minted: locally, under the eMudhra intermediate whose
-# private key this project recovered from the public d=156 weakness.
+# Why this exists: the LEAF's private key is deliberately not in this repo
+# (a genuinely random key we minted; private keys do not belong in public
+# repos), and a fresh key alone could never pair with the committed
+# certificate - the certificate embeds its key pair's public half. So the key
+# is restored by re-minting the pair, exactly as the original was minted:
+# locally, under the eMudhra intermediate (EM DV TLS CA - G3B).
 #
-# That intermediate private key is ALSO not in this repo - pass your copy:
-#   ./make-leaf.sh /path/to/emudhra-g3b-key.pem     (or CA_KEY=/path ...)
-# The recovered pair plus the mint procedure live upstream in
-# hoya-jailbreak (data/2026-10-31-emudhra/, tools/forge-leaf.py).
+# That intermediate's private key IS in this repo (emudhra-g3b-key.pem), and
+# that is not a contradiction: its private value is literally 156 (measured:
+# openssl ec -text shows priv 0x9c on a P-384 key), derivable by anyone from
+# the public certificate by scalar search. It carries no secrecy - which is
+# precisely why this project can mint trusted chains at all. See certs/README.md
+# for the exhibit note; pass another CA key (arg / CA_KEY=) only if you keep
+# your own copy.
 #
 # Reproduces the original leaf's semantics exactly: EC P-256, CN and the six
 # DNS SANs, EKU serverAuth, KeyUsage digitalSignature+keyEncipherment,
@@ -23,11 +26,10 @@ set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 chain="$here/dl-aaa-served-chain.pem"
-keyfile=${1:-${CA_KEY:-}}
+keyfile=${1:-${CA_KEY:-$here/emudhra-g3b-key.pem}}
 
-if [ -z "$keyfile" ] || [ ! -e "$keyfile" ]; then
-    echo "usage: $0 /path/to/emudhra-intermediate-key.pem   (the recovered CA key;" >&2
-    echo "       it is deliberately not in this repo - see this README)" >&2
+if [ ! -e "$keyfile" ]; then
+    echo "usage: $0 [/path/to/emudhra-intermediate-key.pem]  (default: $here/emudhra-g3b-key.pem, which ships here; or CA_KEY=...)" >&2
     exit 2
 fi
 [ -e "$chain" ] || { echo "missing $chain" >&2; exit 1; }
