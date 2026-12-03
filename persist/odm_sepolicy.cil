@@ -146,3 +146,48 @@
 (allow shell hoya_su (unix_stream_socket (connectto)))
 (allow adbd hoya_su (unix_stream_socket (connectto)))
 (allow appdomain hoya_su (unix_stream_socket (connectto)))
+; AND THE OTHER SIDE OF EVERY BINDER LOOKUP, measured (pass 85): framework
+; servicemanager reads the CALLER's /proc/<pid> (getpidcon) before granting a
+; find; this FireOS scoped that to callers it knows - a fresh non-core domain
+; got ENFORCING `denied { search } scontext=u:r:servicemanager
+; tcontext=u:r:hoya_su tclass=dir` (hoya_su permissive CANNOT cover another
+; domain's check), find() returned null and every cmd/dumpsys/settings call
+; reported "Can't find service". The proc r-rules AOSP carries for its own
+; bridge daemons, scoped to our domain only.
+(allow servicemanager hoya_su (dir (search open getattr read)))
+(allow servicemanager hoya_su (file (read open getattr)))
+(allow servicemanager hoya_su (process (getattr)))
+(allow servicemanager hoya_su (lnk_file (read getattr)))
+; The two sides of the ACTUAL service transactions (pass 85, ahead of the avcs: binder
+; replies are checked in BOTH directions, and svc_find's own check is the
+; service_manager class, which appdomain only gets via app.te - hoya_su is not appdomain).
+; svc_find's own check targets the SERVICE type (there is no plain "service_manager"
+; type on this device - measured): the system server's services are system_server_service.
+; AND the treble neverallows the real gate then reported (domain.te:640 service_manager
+; find, :673 servicemanager binder) scope to "{ domain -appdomain -coredomain
+; -binder_in_vendor_violators ... }" - a fresh VENDOR domain is forbidden both to find
+; framework services and to call servicemanager. AOSP's declared escape for exactly this
+; shape (a vendor-side process legitimately using framework binder services) is membership
+; in binder_in_vendor_violators; this device's policy carries the attribute (and FireOS
+; additionally excludes its own amzdomain from those two neverallows).
+(typeattributeset binder_in_vendor_violators (hoya_su))
+(allow hoya_su system_server_service (service_manager (find)))
+(allow hoya_su surfaceflinger_service (service_manager (find)))
+(allow hoya_su servicemanager (binder (call transfer)))
+(allow servicemanager hoya_su (binder (call transfer)))
+(allow system_server hoya_su (binder (call transfer)))
+(allow hoya_su surfaceflinger (binder (call transfer)))
+(allow surfaceflinger hoya_su (binder (call transfer)))
+; AND the last real gate on the cmd/dumpsys path, measured (pass 85): those tools hand
+; the service a PIPE FD for its output; the binder fd-fixup checks the RECEIVER'S right
+; to use an fd owned by our domain - avc: denied { use } scontext=u:r:system_server
+; tcontext=u:r:hoya_su tclass=fd, ENFORCING, and hoya_su's permissive cannot cover
+; another domain's check (same shape as the servicemanager getpidcon rule above).
+(allow system_server hoya_su (fd (use)))
+(allow surfaceflinger hoya_su (fd (use)))
+; ...and the pipe WRITE itself, the check that sits directly behind the fd-use one
+; (measured same session: denying this reads identically as FAILED_TRANSACTION):
+; the service writes its dump output INTO OUR pipe, so the check is against OUR
+; domain's fifo_file - the same non-obvious direction as the fd-use rule.
+(allow system_server hoya_su (fifo_file (read write getattr append open)))
+(allow surfaceflinger hoya_su (fifo_file (read write getattr append open)))

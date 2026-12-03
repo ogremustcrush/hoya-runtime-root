@@ -49,6 +49,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <stddef.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -292,6 +293,23 @@ static void fatten(int fd) {
         fprintf(stderr, "hoya-sud: pipe size: %s\n", strerror(errno));
 }
 
+/* One hung child must never wedge the serial server forever: the measured
+ * lesson from pass 84 (a `service check` that blocked indefinitely stopped the
+ * daemon accepting anyone). The parent arms SIGALRM around the whole request;
+ * the handler kills the CURRENT child, which closes the pipes and ends the
+ * read loop, so the request completes (possibly empty) and the daemon
+ * continues. 30 s is well past any legitimate root command here. */
+static volatile pid_t g_active_child;
+static void child_timeout(int sig) {
+    (void)sig;
+    pid_t p = g_active_child;
+    if (p > 0) {
+        /* the group: the shell is not the only process that can hold the
+         * output pipe (see setpgid in the child). */
+        if (kill(-p, SIGKILL) != 0) kill(p, SIGKILL);
+    }
+}
+
 /* ---- shared server body: one connected stream socket, one root shell ---- */
 static int serve_conn(int fd) {
     struct ucred cred;
@@ -354,6 +372,12 @@ static int serve_conn(int fd) {
         return 1;
     }
     if (pid == 0) {
+        /* Own process group, set HERE (vfork-safe, pre-exec, race-free) so the
+         * timeout can kill the WHOLE tree. Measured on device: killing just the
+         * shell left `sh -c "sleep 200"`'s grandchild holding the pipe's write
+         * end open - read() never saw EOF and the daemon stayed wedged with the
+         * alarm long expired. */
+        setpgid(0, 0);
         dup2(in[0], STDIN_FILENO);
         dup2(out[1], STDOUT_FILENO);
         dup2(out[1], STDERR_FILENO);
@@ -374,6 +398,9 @@ static int serve_conn(int fd) {
     /* The command travels as an argv of the exec'd shell (see above), so the
      * child's stdin stays an honest EOF for whatever the command reads. */
     close(in[1]);
+    signal(SIGALRM, child_timeout);
+    g_active_child = pid;
+    alarm(30);
     char buf[4096];
     ssize_t n;
     while ((n = read(out[0], buf, sizeof(buf))) > 0) {
@@ -383,6 +410,8 @@ static int serve_conn(int fd) {
     close(out[0]);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    alarm(0);
+    g_active_child = 0;
     close(fd);
     return 0;
 }

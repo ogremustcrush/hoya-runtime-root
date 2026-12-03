@@ -174,23 +174,49 @@ final class Runner {
         return ok;
     }
 
-    static String sudExec(String script, long timeoutMs) throws IOException {
-        android.net.LocalSocket s = new android.net.LocalSocket();
+    static String sudExec(final String script, final long timeoutMs) throws IOException {
+        final android.net.LocalSocket s = new android.net.LocalSocket();
         try {
             s.connect(new android.net.LocalSocketAddress("hoya-root",
                     android.net.LocalSocketAddress.Namespace.ABSTRACT));
             s.getOutputStream().write((script + "\n").getBytes("UTF-8"));
             s.shutdownOutput();
-            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
-            byte[] b = new byte[4096];
-            long deadline = System.currentTimeMillis() + Math.max(1_000L, timeoutMs);
-            int n;
-            while (System.currentTimeMillis() < deadline
-                    && (n = s.getInputStream().read(b)) > 0) {
-                buf.write(b, 0, n);
-                if (buf.size() > 262144) {
-                    break;
+            /* LocalSocket.setSocketTimeout is API 30, and a bare blocking read
+             * ignores any deadline loop (measured the consequence on device: a
+             * wedged daemon wedged this thread too). So the read lives on a
+             * helper and the deadline is enforced by join(); passing the
+             * deadline closes the socket, which unblocks the helper. */
+            final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            final Throwable[] readError = new Throwable[1];
+            Thread reader = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        byte[] b = new byte[4096];
+                        int n;
+                        while ((n = s.getInputStream().read(b)) > 0) {
+                            buf.write(b, 0, n);
+                            if (buf.size() > 262144) {
+                                break;
+                            }
+                        }
+                    } catch (Throwable t) {
+                        readError[0] = t; // normal when we close on timeout
+                    }
                 }
+            }, "sud-read");
+            reader.setDaemon(true);
+            reader.start();
+            try {
+                reader.join(Math.max(1_000L, timeoutMs));
+            } catch (InterruptedException ignored) {
+            }
+            if (reader.isAlive()) {
+                throw new IOException("root daemon gave no answer within "
+                        + timeoutMs + "ms");
+            }
+            if (readError[0] != null) {
+                throw new IOException(readError[0]);
             }
             return new String(buf.toByteArray(), "UTF-8");
         } finally {
