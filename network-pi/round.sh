@@ -82,8 +82,8 @@ NFT_TABLE=${NFT_TABLE:-pi-forward}
 CHAIN="$HERE/certs/dl-aaa-served-chain.pem"
 KEY="$HERE/certs/serve-leaf-key.pem"
 # The key is deliberately not in the repo (private key - see certs/README.md),
-# so say so HERE rather than letting https-serve fail on a missing file.
-[ -e "$KEY" ] || { echo "missing $KEY - place the served leaf's private key there (see certs/README.md)" >&2; exit 1; }
+# and only certs/make-leaf.sh can produce a pair for the committed chain.
+[ -e "$KEY" ] || { echo "missing $KEY - run certs/make-leaf.sh once with the recovered intermediate key (see certs/README.md)" >&2; exit 1; }
 
 # ------------------------------------------------------------------ measured
 measure_me() {

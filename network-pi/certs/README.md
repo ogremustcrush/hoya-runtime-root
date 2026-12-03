@@ -7,11 +7,15 @@
   its platform trust store holds `AAA Certificate Services` and no eMudhra root
   (hoya-jailbreak README, twenty-eighth pass).
 - `serve-leaf-key.pem` — that leaf's private key. **NOT committed** (a private
-  key, even a lab one, does not belong in a public repo): place your own here
-  before starting a round. It is regenerable by design — the leaf was minted
-  locally from the recovered d=156 eMudhra incident key, so any holder of that
-  CA key can re-derive the pair (see the hoya-jailbreak notes; upstream tool:
-  `tools/forge-leaf.py`).
+  key, even a lab one, does not belong in a public repo), and a fresh key
+  cannot be paired into the committed certificate — the certificate embeds its
+  key pair's public half. So `make-leaf.sh` re-mints BOTH: run
+  `./make-leaf.sh /path/to/emudhra-intermediate-key.pem` once (that recovered
+  CA private key is likewise not in the repo; upstream it lives in
+  `hoya-jailbreak/data/2026-10-31-emudhra/`). The script reproduces the
+  original leaf's CN, SANs, key usage and signer exactly, verifies the new
+  pair against the committed intermediate, and rewrites the chain file in
+  place. `round.sh` needs no other setup.
 
 `dl-aaa-served-chain.pem` is copied verbatim from
 `hoya-jailbreak/data/2026-11-11-firmware/` (2.3 KB — included so the directory

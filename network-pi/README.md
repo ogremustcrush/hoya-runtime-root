@@ -46,7 +46,7 @@ Everything that does real work is copied, not rewritten, from
 | `tools/dns-rewrite.py`, `tools/https-serve.py` | verbatim copies (stdlib only) |
 | `tools/apk-identity.sh` | verbatim (the only non-stdlib import is python `cryptography`; setup.sh installs it) |
 | `tools/pcap-read.py`, `tools/tls-sni.py` | verbatim capture readers |
-| `certs/dl-aaa-served-chain.pem` | from `hoya-jailbreak/data/2026-11-11-firmware/` (2.3 KB). `certs/serve-leaf-key.pem` is deliberately NOT in the repo (private key) — place your own there; see `certs/README.md` |
+| `certs/dl-aaa-served-chain.pem` | from `hoya-jailbreak/data/2026-11-11-firmware/` (2.3 KB). `certs/serve-leaf-key.pem` is deliberately NOT in the repo (private key) — create it with `certs/make-leaf.sh` (one command; see `certs/README.md`) |
 | `files/appbundle.json`, `files/configuration.json` | from `hoya-jailbreak/tools/` (proven minimal bodies; see `files/README.md`) |
 | `round.sh` name constants | **verbatim** from `tools/bootstrap-round.sh` lines 88–144 (pointed store host, `d28ws1vi9sggu8.cloudfront.net` download host, `mas-ext` relay, the 11-name refuse list, the both-endpoints `--patch-relay` block) |
 | `round.sh` shape (start/stop/status, `[.]` pkill trick, nft forward-block, tcpdump `-s 260 -Z root -C 40000 -W 12`, log-dir-per-round) | ported from `tools/bootstrap-round.sh`; the diffs are listed in its header |
@@ -189,6 +189,7 @@ python3 tools/pcap-read.py logs/<stamp>/passive.pcap*
   + `*.cloudfront.net` — point any other name and the unit's client answers
   `certificate_unknown` (tls-sni.py shows alert 46). That is the design's
   boundary, not a misconfiguration.
+   Expiry is not one either: `certs/make-leaf.sh` re-mints the pair for another ten years.
 - **device stuck at "Verifying Wi-Fi…"**: usually no round running (see
   "Armed = required" above), or dnsmasq not bound: `./round.sh status` shows
   the device-side view of every name in one screen.
