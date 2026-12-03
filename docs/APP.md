@@ -107,15 +107,17 @@ per-app decision store (`shared_prefs/root_grants.xml`, key `g_<package>`)
 is enforced by `RootBrokerService` itself: a request from another app is
 prompted (Deny / Allow once / Always allow) and answered or refused in
 the broker. The root channels do not consult that store: both the daemon
-socket and `/odm/bin/su` apply one coarser gate — uid 0 is allowed (and
-the adb shell is uid 0 on this device), any other caller is allowed only
+socket and `/odm/bin/su` apply one coarser gate — a caller already at
+real uid 0 is allowed, and every other caller, **including the adb
+shell**, which is uid 2000 on this unit (measured `id`), is allowed only
 if the root-owned file `/data/local/tmp/hoya-su-allow` lists a signing
 certificate compiled into the binary (currently: this app's). That file
-is therefore a delegation switch, not a per-app list: present with a
-listed certificate, app-domain root is on for any caller that reaches a
-channel; removed by root or the adb shell, every app and direct socket
-caller loses root while the adb-shell path stays open by its uid-0
-exemption. The two channels are otherwise identical, and the kernel is
+is therefore a delegation switch covering every not-yet-root path:
+present with a listed certificate, root is on for the adb-shell path and
+for app callers alike; removed, all of those close together — which is
+recoverable in one plain command, because `/data/local/tmp` is writable
+by the adb shell too, and rewriting the file needs no root. The two
+channels are otherwise identical, and the kernel is
 the third layer: app domains cannot reach `/odm/bin/su` at all (three
 neverallow families close the exec transition — docs/PERSIST.md), so an
 app's only root path is the daemon socket, and the only way to that

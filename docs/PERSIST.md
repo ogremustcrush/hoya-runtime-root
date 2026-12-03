@@ -40,8 +40,9 @@ Four things, each idempotent, so re-running after a partial failure is safe
    from `/proc/idme/fos_flags`, not `getprop`: init never exports them.
 2. **`/odm/bin/su`** — mode `04755`, the `persist/` binary: a setuid root
    shell for the exec path, gated as APP.md's *Enforcement* describes
-   (uid 0 — which on this unit is the adb shell — is exempt; every other
-   caller needs the delegation certificate file). Aarch64 static
+   (a caller already at real uid 0 is exempt; everyone else — including
+   the adb shell, uid 2000 here, measured — needs the delegation
+   certificate file). Aarch64 static
    musl by deliberate choice (see *Why this binary*). Its `security.selinux`
    xattr is set in the image to `u:object_r:hoya_su_exec:s0`, the label that
    item 3 transitions on; the two change together (see *Building the image*).
@@ -161,11 +162,13 @@ daemon (logd, tombstoned, adbd) has. RULE, measured the hard way: audit
 such a socket against NEVERALLOWS *and* MLSCONSTRAINTS *and* the service
 side; each can deny alone.
 
-**Gate:** uid 0 exempt, every other caller allowed iff
-`/data/local/tmp/hoya-su-allow` lists a certificate compiled into the
-binary (APP.md, *Enforcement*). The file is thus the app-root kill
-switch — removing it as root closes every app path while the adb-shell
-path (uid 0 on this unit) stays open.
+**Gate:** a caller already at real uid 0 is exempt; everyone else —
+including the adb shell, which is uid 2000 on this unit (measured) — is
+allowed iff `/data/local/tmp/hoya-su-allow` lists a certificate compiled
+into the binary (APP.md, *Enforcement*). The file therefore gates every
+not-yet-root path at once, including the adb-shell `su`; deleting it is
+a kill switch that is instantly reversible from a plain adb shell,
+because `/data/local/tmp` is writable by that shell too.
 
 **Verified as shipped:** the daemon domain appears in `id` output through
 the app path (`context=u:r:hoya_su:s0`), the admin battery (services,

@@ -17,7 +17,7 @@
  *       DIFFERENT domain in the seclabel is the new part, and the live boot
  *       proves it); the peer's real identity comes
  *       from SO_PEERCRED, which the kernel fills in and only root can forge.
- *       Same uid-0 shell, same grant list, same refusal.
+ *       Same uid-0 exemption, same certificate-file gate, same refusal.
  *
  * Built statically linked for aarch64 on purpose: a static ELF carries no
  * interpreter or PT_LOAD alignment requirements (this device's ARM Bionic
@@ -74,8 +74,10 @@ static const char *const su_paths[] = {
 };
 #define NSU (sizeof(su_paths) / sizeof(su_paths[0]))
 
-/* The caller must be uid 0 (the adb shell, or us once setuid has taken
- * effect) or one of the Runner app's allowed signers — the Runner writes
+/* The caller must be real uid 0 (a process that is already root; the adb
+ * shell is uid 2000 on this unit - measured `id` - so it is NOT exempt and
+ * passes the file gate like everyone else) or one of the Runner app's
+ * allowed signers — the Runner writes
  * /data/local/tmp/hoya-su-allow, which only root can read, and each entry is
  * the VALUE of the caller's signing certificate. A self-signed debug key is
  * weak identity — anyone with the same Android SDK can reproduce it — so the
@@ -266,6 +268,13 @@ static int write_all(int fd, const char *p, size_t n) {
 }
 
 static void exec_root_shell(char **av) {
+    /* Become REAL root first: the setuid bit only makes us effective-root,
+     * so a shell execed from here would report uid=<caller> — and this
+     * unit's adb shell is uid 2000 (measured `id`; the image's older su
+     * binary becomes real root, which is what every battery here recorded).
+     * euid 0 is exactly what makes setuid(0) permitted; done before any
+     * fork so children inherit real root, and a no-op for a root caller. */
+    if (geteuid() == 0) { setgid(0); setuid(0); }
     /* The child starts in the parent's SELinux domain: an execve here would
      * fail under the neverallow on shell_data_file execute unless the policy
      * opened that path. The vfork'd copy of us is already root here; nothing
@@ -342,7 +351,8 @@ static int serve_conn(int fd) {
 
     int authz;
     if (cred.uid == 0) {
-        authz = 1; /* the adb shell: allowed as in exec mode */
+        authz = 1; /* real root only; the adb shell is uid 2000 here (measured)
+                    * and goes through the file gate like every other caller */
     } else {
         char body[65536];
         authz = load_text(allow_file(), body, sizeof(body)) >= 0 &&

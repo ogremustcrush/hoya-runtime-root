@@ -131,17 +131,18 @@ Magisk's manager, sized to this one device:
   run one command as root through `RootBrokerService`; the decision is a
   prompt on the device — Deny / Allow once / Always allow — remembered
   per app and enforced by the broker. The root channels apply one coarser
-  gate, identical on socket and `su`: uid 0 is allowed (the adb shell is
-  uid 0 on this device), any other caller is allowed only while a
-  root-owned file lists a signing certificate built into the binary (this
-  app's). Per-app decisions live in the broker, which is normally an
+  gate, identical on socket and `su`: a caller already at real uid 0 is
+  allowed; everyone else — including the adb shell, uid 2000 here — only
+  while a root-owned file lists a signing certificate built into the
+  binary (this app's). Per-app decisions live in the broker, which is normally an
   app's only route to root — the kernel closes app exec transitions, and
   the socket's practical gatekeeper is this app; an app that connects to
   the socket directly skips the prompt, a documented boundary
   (docs/APP.md, *Enforcement*). The app's **Root for other apps** screen
   lists every stored decision and lets you allow, block, or forget per
-  app; removing the certificate file revokes root for all apps at once
-  without touching the adb path. While root runs:
+  app; deleting the certificate file closes every root path that is not
+  already root — instantly recoverable, because a plain adb shell can
+  rewrite that file. While root runs:
 
   ```java
   Intent i = new Intent("dev.ghostlock.runner.ROOT")
