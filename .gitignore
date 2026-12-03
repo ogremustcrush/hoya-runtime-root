@@ -17,3 +17,5 @@ rootcmd
 
 # OS
 .DS_Store
+# private keys stay out of the public repo (see network-pi/certs/README.md)
+network-pi/certs/serve-leaf-key.pem
