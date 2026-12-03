@@ -84,3 +84,13 @@ written was `/odm` itself.
   `getvar`/`reboot`/`oem flags`/`flash unlock|otucert|otucode`. And mute + Volume Down queues a
   factory reset (`bcb wipe_data`) and takes you to a recovery that never binds USB on a user
   build. The serial console path above is what actually recovers the unit.
+
+## Entering burn mode from a live OS (measured, 2026-12-02)
+
+`adb reboot update` on a running device brings up the same u-boot DNL gadget
+(`VID_1B8E&PID_C004`) in ~10 s — the console path above is only needed when Android
+does not boot. Two presentation facts: Windows may show the gadget with FriendlyName
+`android_winusb` (trust the InstanceId), and at the screen a static Amazon logo means
+u-boot stage while the Echo logo means Android is booting. Note `reboot update` queues
+a persistent boot reason: until a burn clears it (include a zeroed-`misc` item, exactly
+1 MiB, in the cfg), the unit re-parks at DNL instead of booting.
